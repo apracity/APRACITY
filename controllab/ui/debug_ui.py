@@ -1,0 +1,446 @@
+from __future__ import annotations
+
+import csv
+import json
+import math
+import random
+import shutil
+import threading
+import time
+import tkinter as tk
+from pathlib import Path
+from tkinter import filedialog, messagebox, ttk
+
+from controllab.io.serial_transport import ProtocolParser, SerialReceiver, encode_frame, list_ports
+from controllab.core.sample_metadata import validate_transport_stats
+from controllab.paths import resource_path
+
+
+class DebugPanel(ttk.Frame):
+    def __init__(self, parent, plot_class, colors, font, status, on_recording, get_analysis_target=None):
+        super().__init__(parent)
+        self.colors, self.font, self.status, self.on_recording = colors, font, status, on_recording
+        # Optional identity callback keeps active acquisition separate from a
+        # CSV/project the user explicitly loaded into the analysis workspace.
+        self.get_analysis_target = get_analysis_target
+        self._sync_generation = self._sync_revision = 0
+        self._sync_pending = None
+        self._sync_target = None
+        self._sync_target_known = False
+        self._last_sync_attempt = 0.
+        self.receiver = self.demo_parser = None
+        self.rows, self.ports = [], []
+        self.live_analysis = tk.BooleanVar(value=False)
+        self.frozen = tk.BooleanVar(value=False)
+        self.port_var = tk.StringVar()
+        self.connection_kind = tk.StringVar(value="蓝牙串口 SPP")
+        self.baud_var = tk.StringVar(value="115200")
+        self.mode_var = tk.StringVar(value="CL1 / CRC16")
+        self.connection_note = tk.StringVar(value="未连接设备。选择端口后连接；不会自动发送控制指令。")
+        self.stats_note = tk.StringVar(value="0 点  /  尚未采集")
+        self.audit_note = tk.StringVar(value="自检验证算法在声明条件下的计算结果；设备实测状态单独记录。")
+        self._last_publish = 0
+        self._last_draw_count = -1
+        self._last_log_error = ""
+        self._closed = False
+        self._audit_result = None
+        self._audit_running = False
+        self.demo_index = 0
+        self.demo_y = 0.0
+        self.demo_rng = random.Random(20261022)
+        toolbar = ttk.Frame(self, style="Panel.TFrame", padding=14)
+        self.connection_toolbar = toolbar
+        toolbar.pack(fill="x", pady=(0, 12))
+        row = ttk.Frame(toolbar, style="Card.TFrame")
+        row.pack(fill="x")
+        ttk.Label(row, text="数据接入", style="Card.TLabel", font=(font, 11, "bold")).pack(side="left", padx=(0,12))
+        kind = ttk.Combobox(row,textvariable=self.connection_kind,values=["蓝牙串口 SPP","串口 / USB"],state="readonly",width=15)
+        kind.pack(side="left",padx=(0,8))
+        kind.bind("<<ComboboxSelected>>",lambda e:self.refresh_ports())
+        self.port_box=ttk.Combobox(row,textvariable=self.port_var,state="readonly",width=31)
+        self.port_box.pack(side="left",padx=(0,8))
+        ttk.Button(row,text="刷新",command=self.refresh_ports).pack(side="left")
+        ttk.Label(row,text="波特率",style="Card.TLabel").pack(side="left",padx=(12,6))
+        ttk.Combobox(row,textvariable=self.baud_var,values=[9600,19200,38400,57600,115200,230400,460800,921600],width=10).pack(side="left")
+        actions=ttk.Frame(toolbar,style="Card.TFrame")
+        actions.pack(fill="x",pady=(10,0))
+        ttk.Button(actions,text="送入第 2 步",command=lambda:self.publish(navigate=True)).pack(side="right")
+        ttk.Combobox(actions,textvariable=self.mode_var,values=["CL1 / CRC16","CSV / 表头"],state="readonly",width=14).pack(side="left",padx=(0,8))
+        ttk.Button(actions,text="连接",width=5,style="Accent.TButton",command=self.connect).pack(side="left",padx=(0,8))
+        ttk.Button(actions,text="断开",width=5,command=self.disconnect).pack(side="left",padx=(0,8))
+        ttk.Button(actions,text="模拟采集",width=8,command=self.start_demo).pack(side="left",padx=(0,12))
+        ttk.Checkbutton(actions,text="同步分析（最近 1 万点）",variable=self.live_analysis).pack(side="left")
+        ttk.Checkbutton(actions,text="冻结波形",variable=self.frozen).pack(side="left",padx=12)
+        ttk.Label(toolbar,textvariable=self.connection_note,style="Muted.TLabel",wraplength=1060).pack(fill="x",pady=(10,0))
+        self.capture_stats_label = ttk.Label(self,textvariable=self.stats_note,foreground=colors["muted"])
+        self.capture_stats_label.pack(fill="x",pady=(0,10))
+        notebook=ttk.Notebook(self)
+        self.notebook=notebook
+        notebook.pack(fill="both",expand=True)
+        self.compact_connection = ttk.Frame(self, style="Panel.TFrame", padding=8)
+        context = ttk.Frame(self.compact_connection, style="Card.TFrame")
+        context.pack(side="left", fill="x", expand=True)
+        self.compact_connection_label = ttk.Label(context, textvariable=self.connection_note, style="Muted.TLabel", wraplength=650)
+        self.compact_connection_label.pack(fill="x")
+        ttk.Label(context, textvariable=self.stats_note, style="Muted.TLabel").pack(fill="x")
+        ttk.Button(self.compact_connection, text="返回连接与波形", command=lambda: self.notebook.select(0)).pack(side="right", padx=(8, 0))
+        self.compact_connection.bind("<Configure>", lambda e: self.compact_connection_label.configure(wraplength=max(220, e.width-180)))
+        self.notebook.bind("<<NotebookTabChanged>>", self.toggle_health_layout, add="+")
+        monitor, packets, protocol, audit = (ttk.Frame(notebook) for _ in range(4))
+        notebook.add(monitor,text="实时波形")
+        notebook.add(packets,text="采集记录")
+        notebook.add(protocol,text="传输协议")
+        notebook.add(audit,text="算法逐项自检")
+        monitor.rowconfigure(0,weight=3,minsize=140)
+        monitor.rowconfigure(1,weight=2,minsize=120)
+        monitor.columnconfigure(0,weight=1)
+        self.live_plot=plot_class(monitor,"设备输出与目标","设备定义单位",height=300,include_zero=False)
+        self.live_plot.grid(row=0,column=0,sticky="nsew",pady=(0,10))
+        self.input_plot=plot_class(monitor,"实际施加输入 u","设备定义单位",height=170)
+        self.input_plot.grid(row=1,column=0,sticky="nsew")
+        export_bar=ttk.Frame(packets)
+        export_bar.pack(fill="x",pady=10)
+        ttk.Label(export_bar,text="显示最近 200 条已解析记录；导出保留本次全部有效采样。").pack(side="left")
+        ttk.Button(export_bar,text="导出采集 CSV",command=self.export_capture).pack(side="right")
+        columns=("seq","time","u","y","r")
+        self.table=ttk.Treeview(packets,columns=columns,show="headings",height=12)
+        for key,title in zip(columns,("序号","时间 / s","实际输入 u","测量 y","目标 r")):
+            self.table.heading(key,text=title)
+            self.table.column(key,width=120,anchor="e")
+        self.table.pack(fill="both",expand=True)
+        self.event_note=tk.Text(packets,height=4,bg=colors["card"],fg=colors["ink"],relief="flat",wrap="word",font=(font,9),state="disabled")
+        self.event_note.pack(fill="x",pady=(10,0))
+        protocol_bar=ttk.Frame(protocol)
+        protocol_bar.pack(fill="x",pady=10)
+        ttk.Label(protocol_bar,text="ASCII 逐行传输 / 默认 115200 · 8N1").pack(side="left")
+        ttk.Button(protocol_bar,text="导出协议与 C 发送例程",command=self.export_protocol).pack(side="right")
+        self.protocol_text=tk.Text(protocol,bg=colors["card"],fg=colors["ink"],relief="flat",wrap="word",font=(font,10),padx=18,pady=12)
+        self.protocol_text.pack(fill="both",expand=True)
+        self.load_protocol()
+        audit_bar=ttk.Frame(audit)
+        audit_bar.pack(fill="x",pady=10)
+        ttk.Button(audit_bar,text="逐项运行理论核查",style="Accent.TButton",command=self.run_audit).pack(side="left")
+        ttk.Label(audit_bar,textvariable=self.audit_note,wraplength=800).pack(side="left",padx=12)
+        self.audit_table=ttk.Treeview(audit,columns=("name","state","checks"),show="headings")
+        for key,title,width in (("name","算法",210),("state","本次结果",100),("checks","核查内容",650)):
+            self.audit_table.heading(key,text=title)
+            self.audit_table.column(key,width=width,anchor="w")
+        self.audit_table.pack(fill="both",expand=True)
+        self.audit_table.bind("<<TreeviewSelect>>",self.audit_selected)
+        self.audit_detail=tk.Text(audit,height=6,bg=colors["card"],fg=colors["ink"],relief="flat",wrap="word",font=(font,9),state="disabled")
+        self.audit_detail.pack(fill="x",pady=(10,0))
+        self.refresh_ports()
+        self.live_analysis.trace_add("write", self._live_analysis_changed)
+        self._tick_id=self.after(100,self.tick)
+
+    def _remember_analysis_target(self):
+        if self.get_analysis_target is not None:
+            self._sync_target = self.get_analysis_target()
+            self._sync_target_known = True
+
+    def _live_analysis_changed(self, *_):
+        if self.live_analysis.get():
+            # Re-checking the box is explicit permission to resume with the
+            # current target. A buffered record alone does not create new work.
+            self._remember_analysis_target()
+        else:
+            self._sync_pending = None
+            self._sync_target_known = False
+
+    def _check_analysis_target(self):
+        if not self.live_analysis.get() or self.get_analysis_target is None:
+            return
+        target = self.get_analysis_target()
+        if self._sync_target_known and target is not self._sync_target:
+            self.live_analysis.set(False)
+            reason = "分析数据已被主动替换，同步分析已暂停；采集缓存保留，重新勾选后才恢复同步。"
+            self.connection_note.set(reason)
+            self.status.set(reason)
+            self.log(reason)
+        elif not self._sync_target_known:
+            self._sync_target, self._sync_target_known = target, True
+
+    def toggle_health_layout(self, event=None):
+        health = getattr(self, "health_tab", None)
+        compact = health is not None and self.notebook.select() == str(health)
+        if compact:
+            self.connection_toolbar.pack_forget()
+            self.capture_stats_label.pack_forget()
+            self.compact_connection.pack(fill="x", pady=(0, 8), before=self.notebook)
+        elif self.compact_connection.winfo_manager():
+            self.compact_connection.pack_forget()
+            self.connection_toolbar.pack(fill="x", pady=(0, 12), before=self.notebook)
+            self.capture_stats_label.pack(fill="x", pady=(0, 10), before=self.notebook)
+
+    def refresh_ports(self):
+        try:
+            ports=list_ports()
+            self.ports=[p for p in ports if p["is_bluetooth"]] if self.connection_kind.get()=="蓝牙串口 SPP" else ports
+            values=[f"{p['device']} | {p['description']}" for p in self.ports]
+            self.port_box.configure(values=values)
+            if self.port_var.get() not in values:
+                self.port_var.set(values[0] if values else "")
+            if not values:
+                self.connection_note.set("未发现对应 COM 端口。蓝牙 SPP 需先在 Windows 完成配对，再刷新端口。")
+        except Exception as exc:
+            self.connection_note.set("读取端口失败："+str(exc))
+
+    def reset_capture(self):
+        if self.rows and not messagebox.askyesno("开始新采集","将清空当前采集缓存；需要保留时请先导出采集 CSV。继续？",parent=self):
+            return False
+        self.rows=[]
+        self._sync_generation += 1
+        self._sync_revision = 0
+        self._sync_pending = None
+        self._last_sync_attempt = 0.
+        self._remember_analysis_target()
+        self._last_draw_count=-1
+        self._last_publish=0
+        self.table.delete(*self.table.get_children())
+        self.live_plot.set_data([])
+        self.input_plot.set_data([])
+        return True
+
+    def connect(self):
+        if self.receiver and self.receiver.status in ("connecting","connected"):
+            self.connection_note.set("已连接或正在连接；更换端口前先断开。")
+            return
+        port=self.port_var.get().split(" | ",1)[0].strip()
+        if not port:
+            self.connection_note.set("请选择一个实际 COM 端口。")
+            return
+        try:
+            baud=int(self.baud_var.get())
+            if baud not in (9600,19200,38400,57600,115200,230400,460800,921600):
+                raise ValueError("请选择支持的波特率。")
+            if not self.reset_capture():
+                return
+            self.disconnect()
+            self.receiver=SerialReceiver(port,baudrate=baud,mode="cl1" if self.mode_var.get().startswith("CL1") else "csv")
+            self.receiver.start()
+            self.source_name=f"{self.connection_kind.get()} / {port}"
+            self.connection_note.set("正在连接 "+port+"；收到有效帧后显示采样。")
+            self.log("用户请求连接 "+port+f"，{baud} 8N1；只接收数据。")
+        except (ValueError,OSError) as exc:
+            self.connection_note.set("连接未开始："+str(exc))
+
+    def disconnect(self):
+        if self.receiver:
+            self.receiver.stop()
+        self.demo_parser=None
+        self._sync_pending = None
+        self.connection_note.set("已断开；采集缓存仍可送入分析或导出。")
+
+    def start_demo(self):
+        if not self.reset_capture():
+            return
+        self.disconnect()
+        self.receiver=None
+        self.demo_parser=ProtocolParser(mode="cl1")
+        self.demo_index=0
+        self.demo_y=0.0
+        self.source_name="模拟开环采集 / CL1 帧"
+        self.connection_note.set("模拟采集中：编码、CRC、分帧与解析均走 CL1 数据通路；不是已连接硬件。")
+        self.log("开始模拟采集。")
+
+    def _demo_frames(self):
+        raw=b""
+        for _ in range(10):
+            index=self.demo_index
+            u=1.0 if (index//200)%2 else 0.2
+            decay=math.exp(-0.01/0.3)
+            y=self.demo_y+self.demo_rng.gauss(0,0.012)
+            raw+=encode_frame(index,index*10,u,y,1.3*u)
+            # u[k] acts over [t[k], t[k+1]); y[k] is measured before it acts.
+            self.demo_y=decay*self.demo_y+(1-decay)*1.3*u
+            self.demo_index+=1
+        return self.demo_parser.feed(raw)
+
+    def tick(self):
+        if self._closed:
+            return
+        frames=[]
+        stats={}
+        if self.receiver:
+            frames=self.receiver.drain(2000)
+            stats=self.receiver.stats
+            state=self.receiver.status
+            if state=="connected":
+                age=stats.get("last_data_age_s")
+                suffix="等待有效数据；检查波特率与所选协议。" if age is None else f"距上次数据 {age:.1f} s。"
+                self.connection_note.set(f"已连接 {getattr(self,'source_name','端口')}；{suffix}")
+            elif state=="error":
+                self.connection_note.set("连接失败 / 已中断："+str(self.receiver.error))
+            elif state=="disconnected":
+                self.connection_note.set("设备已断开；采集缓存仍可分析或导出。" + (" " + str(self.receiver.error) if self.receiver.error else ""))
+            error=stats.get("last_error")
+            if error and error!=self._last_log_error:
+                self.log(str(error))
+                self._last_log_error=str(error)
+        elif self.demo_parser:
+            frames=self._demo_frames()
+            stats=self.demo_parser.stats
+        if frames:
+            remaining=150000-len(self.rows)
+            accepted = frames[:remaining]
+            self.rows.extend(accepted)
+            if accepted:
+                self._sync_revision += 1
+                self._sync_pending = (self._sync_generation, self._sync_revision)
+            if len(self.rows)>=150000:
+                self.disconnect()
+                self.connection_note.set("达到 150000 点上限，已停止采集；请导出或开始新的记录。")
+        if len(self.rows)!=self._last_draw_count:
+            if not self.frozen.get():
+                self.draw_live()
+                self._last_draw_count=len(self.rows)
+        sequence_missing = stats.get("sequence_gaps", "—") if self.rows and self.rows[-1].seq_from_device else "未知"
+        crc_errors = stats.get("crc_errors", "—") if self.rows and self.rows[-1].crc_verified else "未提供校验"
+        self.stats_note.set(f"有效点 {len(self.rows):,}  /  CRC 错误 {crc_errors}  /  格式错误 {stats.get('malformed','—')}  /  序号缺失 {sequence_missing}  /  队列丢弃 {stats.get('queue_dropped','—')}")
+        self._check_analysis_target()
+        running = self.demo_parser is not None or (self.receiver is not None and self.receiver.status in ("connecting", "connected"))
+        if (self.live_analysis.get() and running and self._sync_pending is not None and
+                len(self.rows)>=30 and time.monotonic()-max(self._last_publish, self._last_sync_attempt)>=0.8):
+            self.publish(navigate=False,live=True)
+        if self._audit_result is not None:
+            result,self._audit_result=self._audit_result,None
+            self.display_audit(result)
+        self._tick_id=self.after(100,self.tick)
+
+    def draw_live(self):
+        if not self.rows:
+            return
+        selected=self.rows[-3000:]
+        origin=self.rows[0].t_ms
+        times=[(r.t_ms-origin)/1000 for r in selected]
+        self.live_plot.set_data([("测量 y",self.colors["blue"],times,[r.y for r in selected],False),
+                                 ("目标 r",self.colors["orange"],times,[r.r for r in selected],True)])
+        self.input_plot.set_data([("输入 u",self.colors["green"],times,[r.u for r in selected],False)])
+        self.table.delete(*self.table.get_children())
+        for frame in selected[-200:]:
+            self.table.insert("", "end", values=(frame.seq,f"{(frame.t_ms-origin)/1000:.3f}",f"{frame.u:.6g}",f"{frame.y:.6g}",f"{frame.r:.6g}"))
+
+    def recording(self,limit=None):
+        rows=self.rows[-limit:] if limit else self.rows
+        if not rows:
+            return None
+        origin=rows[0].t_ms
+        device_sequence = all(r.seq_from_device for r in rows)
+        counters = validate_transport_stats(self.receiver.stats if self.receiver else self.demo_parser.stats if self.demo_parser else {})
+        if not device_sequence:
+            counters.pop("sequence_gaps", None)
+        if not all(r.crc_verified for r in rows):
+            counters.pop("crc_errors", None)
+        return {"t":[(r.t_ms-origin)/1000 for r in rows],"signal":[r.y for r in rows],
+                "u":[r.u for r in rows],"r":[r.r for r in rows],"truth":None,
+                "seq": [r.seq for r in rows] if device_sequence else None,
+                "transport_stats": counters,
+                "name":getattr(self,"source_name","采集记录")}
+
+    def publish(self,navigate=False,live=False):
+        if len(self.rows)<5:
+            self.connection_note.set("至少采集 5 个有效点后才能送入数据处理；模型辨识需要更多样本和变化的输入。")
+            return False
+        data=self.recording(limit=10000 if live else None)
+        generation, revision = self._sync_generation, self._sync_revision
+        if live:
+            self._last_sync_attempt = time.monotonic()
+        try:
+            self.on_recording(data,navigate=navigate,live=live)
+            if (generation, revision) == self._sync_pending:
+                self._sync_pending = None
+            self._last_publish = time.monotonic()
+            self._remember_analysis_target()
+            return True
+        except (ValueError, TypeError) as exc:
+            self.connection_note.set("采集快照未送入分析："+str(exc))
+            return False
+
+    def export_capture(self):
+        if not self.rows:
+            self.connection_note.set("还没有有效采集记录。")
+            return
+        path=filedialog.asksaveasfilename(parent=self,defaultextension=".csv",initialfile="capture.csv",filetypes=[("采集记录","*.csv")])
+        if path:
+            try:
+                with Path(path).open("w",encoding="utf-8-sig",newline="") as stream:
+                    writer=csv.writer(stream)
+                    device_sequence = all(row.seq_from_device for row in self.rows)
+                    writer.writerow(["seq" if device_sequence else "received_row", "t_ms","u","y","r"])
+                    writer.writerows((f.seq,f.t_ms,f.u,f.y,f.r) for f in self.rows)
+                self.status.set("采集记录已导出："+path)
+            except OSError as exc:
+                self.connection_note.set("导出失败："+str(exc))
+
+    def log(self,message):
+        self.event_note.configure(state="normal")
+        self.event_note.insert("end",message+"\n")
+        if int(self.event_note.index("end-1c").split(".")[0])>100:
+            self.event_note.delete("1.0","30.0")
+        self.event_note.see("end")
+        self.event_note.configure(state="disabled")
+
+    def load_protocol(self):
+        path=resource_path("docs", "protocol.md")
+        text=path.read_text(encoding="utf-8") if path.exists() else "标准帧：CL1,seq,t_ms,u,y,r*CRC16\\n\nCRC16/CCITT-FALSE；u 是实际输入，y 是测量，r 是目标。"
+        self.protocol_text.configure(state="normal")
+        self.protocol_text.delete("1.0","end")
+        self.protocol_text.insert("1.0",text)
+        self.protocol_text.configure(state="disabled")
+
+    def export_protocol(self):
+        folder=filedialog.askdirectory(parent=self,title="导出协议和通用 C 发送例程")
+        if not folder:
+            return
+        sources=[resource_path("docs", "protocol.md"), resource_path("resources", "telemetry", "clab_telemetry.c"),
+                 resource_path("resources", "telemetry", "clab_telemetry.h")]
+        try:
+            if any((Path(folder)/p.name).exists() for p in sources) and not messagebox.askyesno("替换导出文件","目标目录已有同名文件，是否替换？",parent=self):
+                return
+            for source in sources:
+                shutil.copy2(source,Path(folder)/source.name)
+            self.status.set("已导出协议及 C 发送例程。")
+        except OSError as exc:
+            self.connection_note.set("导出失败："+str(exc))
+
+    def run_audit(self):
+        if self._audit_running:
+            return
+        self._audit_running=True
+        self.audit_note.set("逐项验证中，界面仍可操作……")
+        def work():
+            try:
+                from controllab.core.algorithm_audit import run_audit
+                self._audit_result=run_audit()
+            except Exception as exc:
+                self._audit_result={"error":str(exc)}
+        threading.Thread(target=work,daemon=True,name="control-algorithm-audit").start()
+
+    def display_audit(self,result):
+        self._audit_running=False
+        if isinstance(result,dict) and "error" in result:
+            self.audit_note.set("自检未完成："+result["error"])
+            return
+        records=result.get("records",[]) if isinstance(result,dict) else result
+        self.audit_records=records
+        self.audit_table.delete(*self.audit_table.get_children())
+        for i,record in enumerate(records):
+            self.audit_table.insert("","end",iid=str(i),values=(record.get("title",record.get("key","")),
+                "通过" if record.get("status")=="passed" else "失败","；".join(record.get("tests",[]))))
+        passed=sum(r.get("status")=="passed" for r in records)
+        self.audit_note.set(f"本次 {passed}/{len(records)} 项通过。仅覆盖声明的数学条件，不等于设备实测验收。")
+
+    def audit_selected(self,event=None):
+        selected=self.audit_table.selection()
+        if selected:
+            record=self.audit_records[int(selected[0])]
+            text=json.dumps(record,ensure_ascii=False,indent=2)
+            self.audit_detail.configure(state="normal")
+            self.audit_detail.delete("1.0","end")
+            self.audit_detail.insert("1.0",text)
+            self.audit_detail.configure(state="disabled")
+
+    def shutdown(self):
+        self._closed=True
+        self.disconnect()
+        self.after_cancel(self._tick_id)

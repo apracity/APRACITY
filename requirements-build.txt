@@ -1,0 +1,3 @@
+# Install with the same Python passed to packaging/build_windows.ps1 -Python.
+-r requirements.txt
+pyinstaller>=6.11,<7
