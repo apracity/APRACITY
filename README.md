@@ -6,13 +6,23 @@ ControlLab is a local, offline workbench for control experiments: acquire data, 
 
 Gitee：<https://gitee.com/apracity/control-theroy>
 
-## 界面与截图（占位）
+## 界面截图
 
-<p align="center">
-  <img src="assets/control_lab_black_yellow.png" alt="经典控制实验室图标" width="180">
-</p>
+以下为 1460×940 实际运行截图（只截取应用客户区，不含系统标题栏与桌面）：
 
-**上图为应用图标，不是软件界面截图。** 仓库目前没有收录界面截图，也不使用示意图或生成图冒充截图；界面截图应在真实运行后补充到本段。
+| 采集验证 | 数据处理 |
+| --- | --- |
+| ![采集验证](docs/screenshots/debug.png) | ![数据处理](docs/screenshots/signal.png) |
+
+| 建模辨识 | 控制调试 |
+| --- | --- |
+| ![建模辨识](docs/screenshots/data.png) | ![控制调试](docs/screenshots/sim.png) |
+
+| 实测复盘 |
+| --- |
+| ![实测复盘](docs/screenshots/review.png) |
+
+截图来自 `python verification\run_full_tests.py` 的真实窗口捕获，不使用示意图或生成图；图标见 `assets/control_lab_black_yellow.ico`。
 
 ## 功能概览
 
