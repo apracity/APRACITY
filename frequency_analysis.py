@@ -1,9 +1,10 @@
 """Frequency checks for the *implemented* sampled-data laboratory.
 
 There is no continuous-PID substitution here: the integrator includes this
-sample's error, the backward-Euler derivative acts on measurement only, and the
-plant is exact ZOH including fractional execution delay. Saturation, conditional
-integration and noise are deliberately outside this local linear analysis.
+sample's error, backward-Euler derivative/setpoint weights follow b*r-y and
+c*r-y, and the plant is exact ZOH including fractional execution delay.
+Saturation, integral-separation switching and noise are deliberately outside
+the integrator-active local linear analysis.
 
 Primary references (definitions, not dependencies):
 https://docs.scipy.org/doc/scipy/reference/generated/scipy.signal.dfreqresp.html
@@ -103,18 +104,19 @@ def sampled_plant_response(config, frequencies_hz):
     return _plant_response(c, f)
 
 
-def _pid_response(kp, ki, kd, c, f):
+def _pid_response(kp, ki, kd, c, f, reference_weights=False):
     q = np.exp(-2j*np.pi*np.asarray(f)*c.dt)
     integral = ki*c.dt/(1-q) if ki else np.zeros_like(q)
     alpha = c.tf/(c.tf+c.dt)
     derivative = kd/(c.tf+c.dt)*(1-q)/(1-alpha*q) if kd else np.zeros_like(q)
-    cr = kp + integral
-    return cr + derivative, cr
+    cy = kp + integral + derivative
+    cr = c.b*kp + integral + c.c*derivative if reference_weights else kp + integral
+    return cy, cr
 
 
 def _loop_values(c, f):
     py, pv = _plant_response(c, f)
-    cy, cr = _pid_response(c.kp, c.ki, c.kd, c, f)
+    cy, cr = _pid_response(c.kp, c.ki, c.kd, c, f, reference_weights=True)
     if c.cascade:
         ci, _ = _pid_response(c.inner_kp, c.inner_ki, 0, c, f)
         inner = ci*pv
@@ -148,7 +150,7 @@ def _controller_realization(c):
     bx, br = np.zeros((ns, n)), np.zeros(ns)
     cs, dx = np.zeros(ns), np.zeros(n)
     g = c.kp+c.ki*c.dt
-    dx[0], dr = -g, g
+    dx[0], dr = -g, c.b*c.kp+c.ki*c.dt
     if "i" in names:
         i = names.index("i")
         cs[i] = ac[i, i] = 1
@@ -159,6 +161,8 @@ def _controller_realization(c):
         cs[i] = c.kd/(c.tf+c.dt)
         dx[0] -= cs[i]
         ac[i, i], bx[i, 0] = alpha, 1-alpha
+        br[i] = -(1-alpha)*c.c
+        dr += cs[i]*c.c
     if c.cascade:
         inner_g = c.inner_kp+c.inner_ki*c.dt
         if "j" in names:
@@ -175,11 +179,40 @@ def _controller_realization(c):
     return ac, bx, br, cs, dx, dr
 
 
-def _closed_realization(c, state_feedback=None):
+def _fixed_observer_controller(c, feedback, observer):
+    """The actual core's fixed predictor + LAST posterior velocity feedback.
+
+    z+= (Ao-LC)z + Bo*u + L*y, h+=Ev[(I-LC)z+L*y],
+    u=Nr*r-Ky*y-Kv*h. h is absent for a first-order plant.
+    """
+    n = observer.n
+    gain = np.asarray(observer.info()['gain'], dtype=float)
+    feedback = np.asarray(feedback).ravel()
+    ns = n+int(n > 1)
+    ac, bx, br = np.zeros((ns, ns)), np.zeros((ns, n)), np.zeros(ns)
+    cs, dx = np.zeros(ns), np.zeros(n)
+    dx[0] = -feedback[0]
+    dr = feedback[0]+(1/c.gain if c.model in ('first', 'second') else 0)
+    if n > 1:
+        cs[n] = -feedback[1]
+    ac[:n, :n] = observer.a-gain[:, None] @ observer.c
+    ac[:n] += observer.b @ cs[None, :]
+    bx[:n] = observer.b @ dx[None, :]
+    bx[:n, 0] += gain
+    br[:n] = observer.b[:, 0]*dr
+    if n > 1:
+        ac[n, :n] = (np.eye(n)-gain[:, None] @ observer.c)[1]
+        bx[n, 0] = gain[1]
+    return ac, bx, br, cs, dx, dr
+
+
+def _closed_realization(c, state_feedback=None, observer=None):
     a, new, old, m, fractional = _plant_parts(c)
     n, lag = len(a), m+int(fractional)
     if state_feedback is None:
         ac, bx, br, cs, dx, dr = _controller_realization(c)
+    elif observer is not None:
+        ac, bx, br, cs, dx, dr = _fixed_observer_controller(c, state_feedback, observer)
     else:
         ac, bx, br, cs = np.zeros((0, 0)), np.zeros((0, n)), np.zeros(0), np.zeros(0)
         dx = -np.asarray(state_feedback).ravel()
@@ -208,6 +241,33 @@ def _closed_realization(c, state_feedback=None):
         for j in range(1, lag):
             af[n+ns+j, n+ns+j-1] = 1
     return af, bf
+
+
+def _resolvent(a, b, z):
+    """(zI-A)^-1 b for the verified one/two-state observer model."""
+    if len(a) == 1:
+        return np.asarray([b[0]/(z-a[0, 0])])
+    den = (z-a[0, 0])*(z-a[1, 1])-a[0, 1]*a[1, 0]
+    return np.asarray([((z-a[1, 1])*b[0]+a[0, 1]*b[1])/den,
+                       (a[1, 0]*b[0]+(z-a[0, 0])*b[1])/den])
+
+
+def _lqr_tracking_response(c, ctrl, observer, frequencies):
+    py, pv = _plant_response(c, frequencies)
+    nr = ctrl.k[0, 0]+(1/c.gain if c.model in ('first', 'second') else 0)
+    if observer is None or ctrl.n == 1:
+        feedback = ctrl.k[0, 0]*py+(ctrl.k[0, 1]*pv if ctrl.n > 1 else 0)
+        return py*nr/(1+feedback)
+    z = np.exp(2j*np.pi*np.asarray(frequencies)*c.dt)
+    gain = np.asarray(observer.info()['gain'], dtype=float)
+    predictor = observer.a-gain[:, None] @ observer.c
+    posterior = np.eye(ctrl.n)-gain[:, None] @ observer.c
+    from_u = _resolvent(predictor, observer.b[:, 0], z)
+    from_y = _resolvent(predictor, gain, z)
+    # update() returns current posterior, but simulate() uses it next sample.
+    fu = (posterior[1] @ from_u)/z
+    fy = (posterior[1] @ from_y+gain[1])/z
+    return py*nr/(1+ctrl.k[0, 1]*fu+(ctrl.k[0, 0]+ctrl.k[0, 1]*fy)*py)
 
 
 def _grid(c, extra_poles=()):
@@ -418,12 +478,15 @@ def _pid_poly(kp, ki, kd, c):
         den = np.polymul(den, [1., -1.])
     if kd:
         den = np.polymul(den, [1., -alpha])
-    nr = kp*den
+    integral = np.array([0.])
     if ki:
-        nr = _poly_sum(nr, ki*c.dt*np.polymul([1., 0.], np.polydiv(den, [1., -1.])[0]))
-    ny = nr
+        integral = ki*c.dt*np.polymul([1., 0.], np.polydiv(den, [1., -1.])[0])
+    ny = _poly_sum(kp*den, integral)
+    nr = _poly_sum(c.b*kp*den, integral)
     if kd:
-        ny = _poly_sum(ny, kd/(c.tf+c.dt)*np.polymul([1., -1.], np.polydiv(den, [1., -alpha])[0]))
+        derivative = kd/(c.tf+c.dt)*np.polymul([1., -1.], np.polydiv(den, [1., -alpha])[0])
+        ny = _poly_sum(ny, derivative)
+        nr = _poly_sum(nr, c.c*derivative)
     return ny, nr, den
 
 
@@ -532,38 +595,64 @@ def analyze_frequency(config: Config, cancel_event=None) -> FrequencyResult:
         terminal = np.linalg.eigvals(ctrl.a-ctrl.b @ ctrl.k)
         stats.update(feedback_gain=ctrl.k.ravel().tolist(), terminal_lqr_poles=_pairs(terminal),
                      terminal_lqr_stable=bool(max(abs(terminal)) < 1),
-                     ideal_state_feedback=True)
-        if c.model != "first":
-            warnings.append("状态反馈使用理想速度状态；未包含速度估计器和观测器误差。")
+                     observer_kind=c.observer, ideal_state_feedback=c.observer == 'off')
         if c.controller == "mpc":
             stats.update(pole_status="terminal_reference_only", pole_basis="terminal_lqr_without_delay",
-                         nominal_terminal_spectral_radius=float(max(abs(terminal))))
+                         nominal_terminal_spectral_radius=float(max(abs(terminal))),
+                         terminal_reference_ideal_state_feedback=True)
             warnings.append("所示极点属于无时延终端 LQR 参照，不代表有限预测窗、Δu 代价或受约束 MPC 的实际闭环极点/稳定保证。")
+            if c.observer != 'off':
+                warnings.append("终端 LQR 参照不含已启用观测器的估计反馈，也不包含 Kalman 启动时变增益。")
             return FrequencyResult([], [], [], [], [], _pairs(np.linalg.eigvals(ctrl.a)),
                                    _pairs(terminal), [], stats, warnings,
                                    "MPC 采用终端 Riccati 权重；这里只核查终端 LQR 设计。经典 SISO 增益/相位裕度不适用于这里的受约束状态反馈。",
                                    "mpc_terminal_lqr")
-        realization = _closed_realization(c, ctrl.k)
+        if c.observer == 'kalman':
+            stats.update(pole_status='time_varying_observer_not_analyzed',
+                         pole_basis='unknown_kalman_startup_time_varying',
+                         ideal_reference_poles=_pairs(terminal))
+            warnings.append("Kalman 从单位初始协方差逐拍更新，启动增益随时间变化；本次不提供实际闭环极点、稳定性或跟踪带宽。理想 LQR 设计极点仅在结果摘要中保留为参照。")
+            return FrequencyResult([], [], [], [], [], _pairs(np.linalg.eigvals(ctrl.a)), [], [],
+                                   stats, warnings,
+                                   "Kalman 启动过程是时变系统，不能把稳态增益或理想速度反馈的 A−BK 当作实际启动闭环证明；请结合时域仿真与估计误差验证。",
+                                   'lqr_state_feedback')
+        observer = None
+        if c.observer == 'luenberger':
+            from observer import StateObserver
+            observer = StateObserver(c, kind='luenberger', pole_factor=c.observer_pole_factor,
+                                     process_var=c.observer_q, measurement_var=c.observer_r)
+            stats.update(observer_gain=observer.info()['gain'],
+                         observer_velocity_timing='previous_sample_posterior',
+                         observer_design_delay_compensation=False)
+            warnings.append("包含固定 Luenberger 预测状态与上一拍后验速度反馈；观测器名义模型不补偿执行时延，时延只在真实对象通道中增广。")
+        elif c.model != 'first':
+            warnings.append("状态反馈使用理想速度状态；当前配置未启用速度估计器。")
+        realization = _closed_realization(c, ctrl.k, observer)
         closed = _closed_poles(realization, stats)
         if realization is None:
             warnings.append(f"时延增广状态超过 {MAX_POLE_STATES}，未计算实际闭环极点，不能判断稳定。")
         f, coverage = _grid(c, [complex(*p) for p in closed])
-        py, pv = _plant_response(c, f)
-        feedback = ctrl.k[0, 0]*py + (ctrl.k[0, 1]*pv if ctrl.n > 1 else 0)
-        reference_gain = ctrl.k[0, 0]+(1/c.gain if c.model in ("first", "second") else 0)
-        tracked = py*reference_gain/(1+feedback)
         def tracking_response(frequencies):
-            py, pv = _plant_response(c, frequencies)
-            feedback = ctrl.k[0, 0]*py+(ctrl.k[0, 1]*pv if ctrl.n > 1 else 0)
-            return py*reference_gain/(1+feedback)
+            return _lqr_tracking_response(c, ctrl, observer, frequencies)
+        tracked = tracking_response(f)
         _tracking_bandwidth(stats, f, tracked, tracking_response)
         stats['dc_tracking_gain'] = float(abs(tracked[0]))
         _check(cancel_event)
-        stats["pole_basis"] = "actual_delayed_discrete_state_feedback"
+        stats["pole_basis"] = ('actual_luenberger_previous_posterior_velocity_and_delay' if observer is not None
+                               else 'actual_delayed_discrete_state_feedback')
+        explanation = ("u=Nr·r−Ky·y−Kv·h；Luenberger 的 z⁺=(Ao−LC)z+Bo·u+L·y，"
+                       "h⁺=Ev[(I−LC)z+L·y]，h 是上一拍后验速度。极点来自对象、观测器、h 与执行时延的完整增广矩阵。"
+                       if observer is not None else
+                       "u = N·r − K·x，极点由实际采样对象、执行时延增广与 −K 共同构成。")
         return FrequencyResult(f.tolist(), [], [], [], _db(tracked).tolist(),
                                _pairs(np.linalg.eigvals(ctrl.a)), closed, [], stats, warnings,
-                               "u = N·r − K·x，极点由实际采样对象、执行时延增广与 −K 共同构成；无饱和。未把状态反馈冒充单一输出 PID 回路。",
+                               explanation+" 此结论限于无饱和名义线性实现，未把状态反馈冒充单一输出 PID 回路。",
                                "lqr_state_feedback")
+    stats.update(reference_weights={'b': c.b, 'c': c.c},
+                 integral_separation_threshold=c.integral_separation,
+                 linearization_basis='unsaturated_integrator_active')
+    if c.integral_separation > 0:
+        warnings.append("积分分离采用 |r−y|<ε 时积分开启的局部线性化；阈值外积分冻结时不适用，不能据此保证非线性全局稳定。")
     poles = _closed_poles(_closed_realization(c), stats)
     inner_realization, inner_poles = None, []
     if c.cascade:
@@ -642,11 +731,11 @@ def analyze_frequency(config: Config, cancel_event=None) -> FrequencyResult:
         stats["loop_label"] = "位置外环返回比（速度内环已闭合）"
         warnings.append("串级速度反馈为模型理想速度；外环裕度需同时查看速度内环和完整闭环极点。")
         explanation = ("速度内环 Li=Ci·Pv，位置外环 Lo=Cy·Ci·Py/(1+Li)；"
-                       "参考到位置 T=Cr·Ci·Py/(1+Li+Cy·Ci·Py)。微分仅作用测量，Cr 与 Cy 不同。")
+                       "参考到位置 T=Cr·Ci·Py/(1+Li+Cy·Ci·Py)，外环 Cr=b·Kp+I+c·D，Cy=Kp+I+D。内环保持 1-DOF PI。")
     else:
         stats["loop_label"] = "测量反馈返回比 Cy·P"
         explanation = ("q=z⁻¹；I=Ki·Ts/(1−q)，Dy=Kd/(Tf+Ts)·(1−q)/(1−αq)，α=Tf/(Tf+Ts)。"
-                       "Cy=Kp+I+Dy，Cr=Kp+I；L=Cy·P，S=1/(1+L)，T=Cr·P/(1+L)。")
+                       "Cy=Kp+I+Dy，Cr=b·Kp+I+c·Dy；L=Cy·P，S=1/(1+L)，T=Cr·P/(1+L)。")
     explanation += (" P 由精确 ZOH 及小数采样时延分段构成。频率单位 Hz，分析至 Nyquist 边界（包含 z=−1 交越）；"
                     "检查所有已检出的交越，增益裕度选离 0 dB 最近者，相位裕度选最小有符号值；"
                     "无交越并不表示已证明无限安全。−360·f·时延是连续纯时延的相位参照，小数采样/串级的实际影响已含在曲线内。")

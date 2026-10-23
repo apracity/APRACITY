@@ -3,6 +3,9 @@
 约定 u[k] 在 t[k] 更新并零阶保持；y[k] 是本次更新前的采样值。
 offset 是零输入输出偏置：绝对输出 = 模型状态 + offset，u 不减偏置。
 与 control_core 相同，未知的记录前控制量按零处理，控制器状态从零复位。
+外环 PID 的 b/c/积分分离及内环 1-DOF 设置与主仿真一致。
+启用速度观测器时，只用首个输出初始化观测器输出，未知速度先验为零；
+本拍先用上一拍估计算控制，再把预测 u/y 送入观测器，不使用隐藏模型速度。
 ARX 普通最小二乘在有噪声的闭环数据上可能有偏；通过门槛也不是硬件验证。
 """
 
@@ -135,10 +138,17 @@ def _validated(t, r, y, u, config, offset, initial_rate, source):
 
 
 def _replay(t, refs, initial_y, initial_rate, c, offset, cancel_event):
-    """Closed loop using predicted states only; actual timestamps drive ZOH events."""
+    """Independent predicted feedback with the simulator's controller semantics.
+
+    The plant initial rate may be supplied/estimated, but the observer receives
+    no hidden rate: it starts at (initial_y-offset, 0), uses v_hat=0 on the first
+    control sample, and then consumes only this replay's own u/y, after control.
+    """
     _cancel(cancel_event)
-    pid = PID(c.kp, c.ki, c.kd, c.dt, c.tf, c.rate_limit if c.cascade else c.limit, c.antiwindup)
-    inner = PID(c.inner_kp, c.inner_ki, 0., c.dt, c.tf, c.limit, c.antiwindup)
+    pid = PID(c.kp, c.ki, c.kd, c.dt, c.tf, c.rate_limit if c.cascade else c.limit, c.antiwindup,
+              c.b, c.c, c.integral_separation)
+    # Outer-loop setpoint weights/separation do not leak into the velocity PI.
+    inner = PID(c.inner_kp, c.inner_ki, 0., c.dt, c.tf, c.limit, c.antiwindup, 1., 0., 0.)
     controller = None
     if c.controller != "pid":
         from advanced_control import make_controller
@@ -146,13 +156,28 @@ def _replay(t, refs, initial_y, initial_rate, c, offset, cancel_event):
     times = [value-t[0] for value in t]
     events = [value+c.delay for value in times]
     y, rate = initial_y-offset, initial_rate
+    observer = None
+    if controller is not None and c.observer != "off":
+        from observer import StateObserver
+        try:
+            observer = StateObserver(c, kind=c.observer, pole_factor=c.observer_pole_factor,
+                                     process_var=c.observer_q, measurement_var=c.observer_r)
+        except ValueError as exc:
+            raise ValueError(f"速度观测器配置失败：{exc}") from exc
+        observer.reset(y0=y, v0=0.)
+    v_hat = 0.
     out, controls, rates = [], [], []
     for k, time in enumerate(times):
         _cancel(cancel_event)
-        command = (controller.step(refs[k]-offset, y, rate) if controller is not None
+        command = (controller.step(refs[k]-offset, y, v_hat if observer is not None else rate) if controller is not None
                    else pid.step(refs[k]-offset, y))
-        if c.cascade:
+        if c.cascade and controller is None:
             command = inner.step(command, rate)
+        if observer is not None:
+            try:
+                _, v_hat = observer.update(command, y)
+            except ValueError as exc:
+                raise ValueError(f"速度观测器在 {time:g} s 更新失败：{exc}") from exc
         out.append(y+offset)
         controls.append(command)
         rates.append(rate)
@@ -191,6 +216,7 @@ def compare_recording(t, r, y, u, config, offset=0., initial_rate=None, cancel_e
     t, r, y, u, c, offset, rate, rate_source, source = _validated(
         t, r, y, u, config, offset, initial_rate, source)
     predicted = _replay(t, r, y[0], rate, c, offset, cancel_event)
+    observer_enabled = c.controller != "pid" and c.observer != "off"
     actual = Trace(t[:], r[:], y[:], u[:], y[:], [0.]*len(t), "原实测")
     output_error = [a-b for a, b in zip(y, predicted.y)]
     input_error = [a-b for a, b in zip(u, predicted.u)]
@@ -208,8 +234,14 @@ def compare_recording(t, r, y, u, config, offset=0., initial_rate=None, cancel_e
              "real": real_stats, "model": model_stats, "reference_kind": reference_kind,
              "dt": median(b-a for a, b in zip(t, t[1:])), "sample_count": len(t), "duration": t[-1]-t[0],
              "initial_rate_source": rate_source, "device_config_confirmed": source.get("device_config_confirmed", False),
+             "observer_requested": c.observer, "observer_enabled": observer_enabled,
+             "observer_mode": c.observer if observer_enabled else "off",
+             "observer_initial_output": y[0]-offset if observer_enabled else None,
+             "observer_initial_rate": 0. if observer_enabled else None,
+             "observer_feedback_timing": "previous_estimate_after_control_update" if observer_enabled else None,
+             "observer_delay_compensation": False if observer_enabled else None,
              "input_exceeds_limit": max(map(abs, u)) > c.limit*(1+1e-6)}
-    warnings = ["仅用首个实测输出初始化模型，随后独立闭环预测；没有逐点代入实测输出。",
+    warnings = ["用首个实测输出与所给初始变化率初始化对象，随后独立闭环预测；没有逐点代入实测输出。",
                 "记录前的输入历史未知，按零输入处理；PID 积分、微分和 MPC 计划从复位状态开始，初段误差可能来自状态不一致。",
                 "执行量 u 的偏差也可能来自单位、时序、初始积分或额外控制环节；不能据此证明模型或部署参数正确。",
                 "模型回放使用原始时间轴及所给固定控制周期，不增加测量噪声或仿真页的人为扰动。"]
@@ -217,8 +249,16 @@ def compare_recording(t, r, y, u, config, offset=0., initial_rate=None, cancel_e
         warnings.append("未确认实际设备使用了这份参数；此处配置仅为用户提供的比较条件。")
     if rate_source == "estimated_first_points":
         warnings.append("初始速度由前 4 个输出点的斜率估计，会使用少量后续观测且对噪声敏感；它不是实测速度状态。")
-    if c.controller != "pid" and c.model != "first":
-        warnings.append("LQR/MPC 后续使用模型速度反馈，实际设备的状态估计误差没有在此复现。")
+    if observer_enabled:
+        warnings.append("观测器输出只用首个实测 y-offset 初始化，速度先验及首拍速度反馈均为 0；即使提供对象初始速度，也不把隐藏模型速度送入观测器或控制器。")
+        warnings.append("LQR/MPC 先使用上一拍估计计算控制，再将本回放自己预测的 u/y 送入观测器，保留一拍估计延迟；后续实测 y/u 不进入预测反馈。")
+        warnings.append("观测器按所给 Q/R 或极点倍数重建，未知设备估计状态和历史不复现；名义观测器不补偿额外执行时延，尚不能据此验证真实传感器估计误差。")
+        if c.model == "first":
+            warnings.append("一阶模型没有速度状态；观测器不会构造不存在的速度，速度反馈保持 0。")
+    elif c.controller != "pid" and c.model != "first":
+        warnings.append("LQR/MPC 观测器关闭，后续使用理想模型速度反馈，实际设备的状态估计误差没有在此复现。")
+    elif c.controller == "pid" and c.observer != "off":
+        warnings.append("速度观测器仅用于 LQR/MPC；当前 PID/串级与主仿真一样忽略 observer 设置。")
     if reference_kind == "constant":
         warnings.append("记录内参考恒定，阶跃类指标仅描述从录制初值到目标的过渡；不证明录制开始时真实发生了阶跃。")
     if reference_kind == "step":

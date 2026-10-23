@@ -1,10 +1,11 @@
 """Evidence report export: pure rendering tests plus one real hidden App click."""
 import json
+import copy
 import math
 import tempfile
 import time
 import unittest
-from dataclasses import asdict
+from dataclasses import asdict, replace
 from pathlib import Path
 from tkinter import filedialog
 from unittest.mock import patch
@@ -135,6 +136,115 @@ class ReportRenderTests(unittest.TestCase):
     def test_report_requires_config(self):
         with self.assertRaises(ValueError):
             build_report(config=None)
+
+    def test_weighted_pid_snapshot_describes_reference_bandwidth_and_unchanged_return_ratio(self):
+        base = Config(kp=2., ki=1., kd=.05, dt=.02, duration=.6)
+        config = replace(base, b=.3, c=.7, integral_separation=.2)
+        baseline, weighted = analyze_frequency(base), analyze_frequency(config)
+        self.assertAlmostEqual(baseline.stats['phase_margin_deg'], weighted.stats['phase_margin_deg'])
+        self.assertAlmostEqual(baseline.stats['gain_margin_db'], weighted.stats['gain_margin_db'])
+        self.assertNotAlmostEqual(baseline.stats['bandwidth_hz'], weighted.stats['bandwidth_hz'], places=4)
+        report = build_report(config=config, frequency=weighted)
+        boundaries = '\n'.join(report['caveats'])
+        self.assertIn('Cr=b·Kp+I+c·D', boundaries)
+        self.assertIn('Cy=Kp+I+D', boundaries)
+        self.assertIn('跟踪带宽反映 b/c', boundaries)
+        self.assertIn('积分开启时', boundaries)
+        self.assertIn('局部线性化', boundaries)
+        self.assertNotIn('两者都未进入裕度结论', boundaries)
+        self.assertNotIn('频域段按 1-DOF', boundaries)
+
+    def test_weighted_pid_missing_or_legacy_snapshot_does_not_claim_current_analysis(self):
+        config = Config(b=.3, c=.7, integral_separation=.2)
+        current = asdict(analyze_frequency(config))
+        legacy = copy.deepcopy(current)
+        for key in ('reference_weights', 'linearization_basis', 'integral_separation_threshold'):
+            legacy['stats'].pop(key, None)
+        mismatched = copy.deepcopy(current)
+        mismatched['stats']['reference_weights'] = {'b': 1., 'c': 0.}
+        for frequency in (None, legacy, mismatched):
+            with self.subTest(frequency=frequency is None):
+                report = build_report(config=config, frequency=frequency)
+                self.assertIn('不能确认所列跟踪带宽已覆盖当前设置', '\n'.join(report['caveats']))
+                self.assertNotIn('当前频域快照已包含参考通路', '\n'.join(report['caveats']))
+                self.assertEqual(report['frequency'], frequency)
+
+    def test_luenberger_current_snapshot_labels_actual_augmented_poles_and_timing(self):
+        config = Config(controller='lqr', model='position', observer='luenberger', dt=.02, duration=.4, delay=.013)
+        frequency = analyze_frequency(config)
+        self.assertEqual(frequency.stats['pole_status'], 'computed')
+        self.assertEqual(frequency.stats['pole_basis'], 'actual_luenberger_previous_posterior_velocity_and_delay')
+        report = build_report(config=config, frequency=frequency)
+        boundaries = '\n'.join(report['caveats'])
+        self.assertIn('完整增广模型', boundaries)
+        self.assertIn('上一拍后验速度反馈', boundaries)
+        self.assertNotIn('理论极点仍按理想状态反馈', boundaries)
+        self.assertIn('Luenberger 完整增广、一拍后验速度与执行时延', render_html(report))
+
+    def test_luenberger_absent_old_or_unfinished_snapshot_cannot_be_upgraded_by_config(self):
+        config = Config(controller='lqr', model='position', observer='luenberger', dt=.02, duration=.4)
+        old = asdict(analyze_frequency(replace(config, observer='off')))
+        for frequency in (None, old):
+            report = build_report(config=config, frequency=frequency)
+            boundaries = '\n'.join(report['caveats'])
+            self.assertIn('未确认已覆盖观测器', boundaries)
+            self.assertNotIn('已按对象、观测器', boundaries)
+            self.assertEqual(report['frequency'], frequency)
+            if frequency is not None:
+                text = render_html(report)
+                self.assertIn('频域快照所载', text)
+                self.assertIn('缺少当前实现标记时请重新分析', text)
+                self.assertNotIn('结论仅对应上面这一组模型', text)
+        limited = asdict(analyze_frequency(config))
+        limited['stats'].update(pole_status='state_limit', closed_loop_stable=None, bandwidth_hz=None)
+        report = build_report(config=config, frequency=limited)
+        self.assertIn('增广状态超过上限', '\n'.join(report['caveats']))
+        self.assertNotIn('计算名义闭环极点与跟踪频响', '\n'.join(report['caveats']))
+
+    def test_kalman_startup_snapshot_keeps_actual_analysis_unknown(self):
+        config = Config(controller='lqr', model='second', observer='kalman', dt=.02, duration=.4)
+        frequency = analyze_frequency(config)
+        report = build_report(config=config, frequency=frequency)
+        for key in ('closed_loop_stable', 'bandwidth_hz', 'spectral_radius'):
+            self.assertIsNone(report['frequency']['stats'][key])
+        self.assertEqual(report['frequency']['closed_loop_poles'], [])
+        self.assertTrue(report['frequency']['stats']['ideal_reference_poles'])
+        boundaries = '\n'.join(report['caveats'])
+        self.assertIn('启动增益时变', boundaries)
+        self.assertIn('实际闭环极点、跟踪带宽与稳定性未知', boundaries)
+        self.assertIn('仅作参考', boundaries)
+        text = render_html(report)
+        self.assertIn('Kalman 启动时变未分析', text)
+        self.assertIn('名义稳定性待确认', text)
+
+    def test_old_kalman_snapshot_cannot_claim_time_varying_startup_was_analyzed(self):
+        config = Config(controller='lqr', model='position', observer='kalman')
+        old = asdict(analyze_frequency(replace(config, observer='off')))
+        for frequency in (None, old):
+            report = build_report(config=config, frequency=frequency)
+            self.assertIn('未标明启动时变分析边界', '\n'.join(report['caveats']))
+            self.assertNotIn('当前频域快照的实际闭环极点', '\n'.join(report['caveats']))
+            self.assertEqual(report['frequency'], frequency)
+
+    def test_mpc_terminal_reference_never_becomes_actual_observer_closed_loop(self):
+        config = Config(controller='mpc', model='position', observer='luenberger', dt=.02, duration=.4, horizon=5)
+        frequency = analyze_frequency(config)
+        report = build_report(config=config, frequency=frequency)
+        boundaries = '\n'.join(report['caveats'])
+        self.assertIn('仅为无执行时延的终端 LQR 理想设计参考', boundaries)
+        self.assertIn('受约束 MPC 的实际闭环极点', boundaries)
+        self.assertNotIn('已按对象、观测器', boundaries)
+        self.assertIsNone(report['frequency']['stats']['closed_loop_stable'])
+        self.assertIn('仅终端 LQR 参照', render_html(report))
+        absent = build_report(config=config)
+        self.assertIn('缺少终端设计参考的分析标记', '\n'.join(absent['caveats']))
+
+    def test_pid_observer_option_is_not_evidence_for_observer_frequency_model(self):
+        config = Config(observer='luenberger')
+        report = build_report(config=config, frequency=analyze_frequency(config))
+        boundaries = '\n'.join(report['caveats'])
+        self.assertIn('当前 PID/串级不使用', boundaries)
+        self.assertNotIn('当前 Luenberger 频域快照已按', boundaries)
 
 
 class ReportUiTests(unittest.TestCase):

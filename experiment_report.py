@@ -186,6 +186,63 @@ def _metadata(config, trace, source):
     return source
 
 
+def _frequency_caveats(config, frequency):
+    """Describe only the implementation markers actually present in a snapshot.
+
+    Config alone cannot upgrade an old ideal-feedback or unweighted result into
+    evidence for the current weighted/observer implementation. Keep that raw
+    snapshot intact and state when its analysis basis must be refreshed.
+    """
+    stats = frequency.get("stats", {}) if isinstance(frequency, dict) else {}
+    stats = stats if isinstance(stats, dict) else {}
+    controller, observer = config.get("controller", "pid"), config.get("observer", "off")
+    basis, status = stats.get("pole_basis"), stats.get("pole_status")
+    caveats = []
+    if controller == "pid":
+        b, d_weight, separation = (config.get("b", 1.), config.get("c", 0.), config.get("integral_separation", 0.))
+        weights = stats.get("reference_weights")
+        current_basis = (isinstance(weights, dict) and weights.get("b") == b and weights.get("c") == d_weight
+                         and stats.get("linearization_basis") == "unsaturated_integrator_active"
+                         and stats.get("integral_separation_threshold") == separation
+                         and status in ("computed", "state_limit"))
+        if current_basis:
+            caveats.append("当前频域快照已包含参考通路 Cr=b·Kp+I+c·D，跟踪频响与可定义的跟踪带宽反映 b/c；"
+                           "测量反馈 Cy=Kp+I+D 及经典返回比不随设定值权重改变，因此其增益/相位裕度不因 b/c 而改变。")
+            if _finite(separation) is not None and separation > 0:
+                caveats.append("积分分离 ε 的频域结果仅对应积分开启时、未饱和的局部线性化；"
+                               "误差超阈值后积分冻结的切换未纳入线性频响，不构成非线性全局稳定保证。")
+        elif b != 1. or d_weight != 0. or (_finite(separation) is not None and separation > 0):
+            caveats.append("配置含设定值权重或积分分离，但当前频域快照缺少或不匹配这些权重与局部线性化标记；"
+                           "不能确认所列跟踪带宽已覆盖当前设置，请重新分析。时域与原频域快照按各自出处保留。")
+        if observer not in (None, "off"):
+            caveats.append("当前 PID/串级不使用 LQR/MPC 的速度观测器设置；不能据 observer 配置声称频域已包含观测器。")
+    elif controller == "mpc":
+        if basis == "terminal_lqr_without_delay" and status == "terminal_reference_only":
+            caveats.append("当前 MPC 频域快照仅为无执行时延的终端 LQR 理想设计参考，不代表有限预测窗、Δu 代价、"
+                           "观测器或受约束 MPC 的实际闭环极点、跟踪带宽及稳定保证。")
+        else:
+            caveats.append("MPC 的当前频域快照缺少终端设计参考的分析标记，不能确认其覆盖范围；"
+                           "即使提供终端 LQR 极点，也不能据此断言受约束 MPC 的实际闭环稳定。")
+    elif controller == "lqr" and observer == "luenberger":
+        if basis == "actual_luenberger_previous_posterior_velocity_and_delay" and status == "computed":
+            caveats.append("当前 Luenberger 频域快照已按对象、观测器预测状态、上一拍后验速度反馈和执行时延的完整增广模型"
+                           "计算名义闭环极点与跟踪频响；跟踪带宽只在严格名义稳定且有可定义交越时报告，仍不是硬件稳定证明。")
+        elif basis == "actual_luenberger_previous_posterior_velocity_and_delay" and status == "state_limit":
+            caveats.append("当前 Luenberger 快照采用完整观测器与一拍反馈的模型口径，但执行时延增广状态超过上限；"
+                           "实际闭环极点、稳定性和具有稳定意义的跟踪带宽未完成分析。")
+        else:
+            caveats.append("配置开启 Luenberger，但当前频域快照未确认已覆盖观测器、上一拍后验速度及执行时延；"
+                           "旧理想状态反馈结果不能当作该实现的实际极点或跟踪带宽，请重新分析。")
+    elif controller == "lqr" and observer == "kalman":
+        if basis == "unknown_kalman_startup_time_varying" and status == "time_varying_observer_not_analyzed":
+            caveats.append("Kalman 从初始协方差逐拍更新，启动增益时变；当前频域快照的实际闭环极点、跟踪带宽与稳定性未知，"
+                           "所保留理想 LQR 设计极点仅作参考，不能冒充 Kalman 启动闭环证明。")
+        else:
+            caveats.append("配置开启 Kalman，但当前频域快照未标明启动时变分析边界；"
+                           "旧理想状态反馈或稳态观测器结果不能当作实际启动闭环证明，请重新分析。")
+    return caveats
+
+
 def build_report(*, config, trace=None, metrics=None, frequency=None, health=None,
                  diagnosis=None, review=None, source=None, generated_at=None, note=""):
     """Assemble the report payload.  Inputs may be dataclasses, dicts or None."""
@@ -227,17 +284,7 @@ def build_report(*, config, trace=None, metrics=None, frequency=None, health=Non
         "诊断条目是按原始证据排序的待验证假设，不是故障概率，也不自动给出控制增益。",
         "若包含实测数据，请自行核对单位、时间来源、执行器限幅与固件实际参数；软件中的“登记/采用”不等于已下发。",
     ]
-    b = _finite(config_data.get("b"))
-    c = _finite(config_data.get("c"))
-    separation = _finite(config_data.get("integral_separation"))
-    if (b is not None and b != 1.0) or (c is not None and c != 0.0) or (separation is not None and separation > 0.0):
-        report["caveats"].append(
-            "频域段按 1-DOF 线性回路计算；设定值加权 b/c 只改变参考通路，积分分离 ε 是非线性，"
-            "两者都未进入裕度结论。时域曲线和指标来自包含 b/c/ε 的仿真。")
-    if config_data.get("observer") not in (None, "off"):
-        report["caveats"].append(
-            "速度估计已开启；频域段与理论极点仍按理想状态反馈计算，观测器只改变时域仿真的可用状态，"
-            "未把估计误差纳入裕度结论。")
+    report["caveats"].extend(_frequency_caveats(config_data, frequency_data))
     return report
 
 
@@ -268,6 +315,7 @@ FREQ_ORDER = (
     ("gain_crossover_hz", "增益交越 / Hz"), ("phase_crossover_hz", "相位交越 / Hz"),
     ("delay_s", "执行时延 / s"), ("delay_phase_at_crossover_deg", "交越处延迟相位 / °"),
     ("closed_loop_stable", "名义闭环稳定"), ("pole_status", "极点检查"),
+    ("pole_basis", "极点模型依据"),
     ("phase_margin_status", "相位裕度状态"), ("gain_margin_status", "增益裕度状态"),
     ("loop_label", "回路定义"),
 )
@@ -278,7 +326,12 @@ FREQ_STATUS = {
     "gain_margin_status": {"finite": "已检出交越", "continuum": "连续 0 dB 交越",
                            "coverage_limited": "频段覆盖不足", "touching": "相切交越"},
     "pole_status": {"computed": "已计算", "state_limit": "时延状态超过上限",
-                    "terminal_reference_only": "仅终端 LQR 参照"},
+                    "terminal_reference_only": "仅终端 LQR 参照",
+                    "time_varying_observer_not_analyzed": "Kalman 启动时变未分析"},
+    "pole_basis": {"actual_luenberger_previous_posterior_velocity_and_delay": "Luenberger 完整增广、一拍后验速度与执行时延",
+                   "actual_delayed_discrete_state_feedback": "理想状态反馈与执行时延增广",
+                   "unknown_kalman_startup_time_varying": "Kalman 启动时变，实际闭环未知",
+                   "terminal_lqr_without_delay": "无时延终端 LQR 理想设计参考"},
 }
 
 SEVERITY_LABELS = {"info": "信息", "warning": "关注", "error": "错误", "ok": "正常"}
@@ -382,7 +435,7 @@ def _summary(report):
         if stats.get("closed_loop_stable") is not None:
             parts.append("名义闭环" + ("稳定" if stats["closed_loop_stable"] else "不稳定"))
         if parts:
-            summary.append("频域：" + "，".join(parts) + "。")
+            summary.append("频域快照：" + "，".join(parts) + "。")
     health = report.get("health") or {}
     if isinstance(health, dict) and health.get("stats"):
         hs = health["stats"]
@@ -718,7 +771,8 @@ footer{{margin-top:28px;color:{PALETTE["muted"]};font-size:12px;border-top:1px s
         method = METHOD_LABELS.get(frequency.get("method"), frequency.get("method", ""))
         stable = stats.get("closed_loop_stable")
         verdict = "名义闭环稳定" if stable is True else "名义闭环不稳定" if stable is False else "名义稳定性待确认"
-        parts.append(f'<div class="verdict">{_esc(verdict)}；方法：{_esc(method)}。结论仅对应上面这一组模型、采样周期与时延。</div>')
+        parts.append(f'<div class="verdict">频域快照所载：{_esc(verdict)}；方法：{_esc(method)}。'
+                     '分析范围以快照内的模型依据和方法说明为准；缺少当前实现标记时请重新分析。</div>')
         if frequency.get("explanation"):
             parts.append('<details><summary>方法与假设</summary><p class="sub">'
                          + _esc(frequency["explanation"]) + "</p></details>")

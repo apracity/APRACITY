@@ -8,7 +8,9 @@ import numpy as np
 from scipy.linalg import expm
 from scipy.optimize import brentq, minimize_scalar
 
-from control_core import Config, PID, SimulationCancelled, advance
+from control_core import Config, PID, SimulationCancelled, advance, simulate
+from advanced_control import LQRController
+from observer import StateObserver
 from frequency_analysis import (analyze_frequency, continuous_margins,
                                 sampled_loop_response, sampled_plant_response)
 
@@ -23,6 +25,53 @@ def assert_roots(test, actual, expected, atol=1e-9):
     for target in expected:
         i = min(range(len(remaining)), key=lambda j: abs(remaining[j]-target))
         test.assertLess(abs(remaining.pop(i)-target), atol)
+
+
+def actual_pid_matrix(c):
+    """Independent executable-core realization [y,I,D_previous,source_previous]."""
+    def step(x, reference):
+        pid = PID(c.kp, c.ki, c.kd, c.dt, c.tf, 1e9, False, c.b, c.c, 0)
+        pid.integral, pid.derivative, pid.previous, pid.ready = x[1], x[2], x[3], True
+        u = pid.step(reference, x[0])
+        y, _ = advance('first', x[0], 0, u, c.dt, c.gain, c.tau, c.wn, c.zeta)
+        return np.array([y, pid.integral, pid.derivative, pid.previous])
+    a = np.column_stack([step(x, 0) for x in np.eye(4)])
+    return a, step(np.zeros(4), 1)
+
+
+def actual_luenberger_matrix(c):
+    """Execute the core methods; no frequency_analysis realization is reused."""
+    controller = LQRController(c)
+    observer = StateObserver(c, kind='luenberger', pole_factor=c.observer_pole_factor,
+                             process_var=c.observer_q, measurement_var=c.observer_r)
+    n = controller.n
+    m = math.floor(c.delay/c.dt+1e-9)
+    theta = c.delay-m*c.dt
+    fractional = theta > 1e-12
+    lag = m+int(fractional)
+    memory = int(n > 1)
+    size = 2*n+memory+lag
+    def step(state, reference):
+        x = state[:n]
+        observer.reset()
+        observer._x = state[n:2*n].copy()
+        old_velocity = state[2*n] if n > 1 else 0
+        u = controller.step(reference, x[0], old_velocity)
+        _, new_velocity = observer.update(u, x[0])
+        history = state[2*n+memory:]
+        y, v = x[0], x[1] if n > 1 else 0
+        if fractional:
+            y, v = advance(c.model, y, v, history[m], theta, c.gain, c.tau, c.wn, c.zeta)
+            applied = u if m == 0 else history[m-1]
+            y, v = advance(c.model, y, v, applied, c.dt-theta, c.gain, c.tau, c.wn, c.zeta)
+        else:
+            applied = u if m == 0 else history[m-1]
+            y, v = advance(c.model, y, v, applied, c.dt, c.gain, c.tau, c.wn, c.zeta)
+        return np.concatenate(([y] if n == 1 else [y, v], observer._x,
+                               [new_velocity] if n > 1 else [],
+                               np.concatenate(([u], history[:-1])) if lag else []))
+    a = np.column_stack([step(x, 0) for x in np.eye(size)])
+    return a, step(np.zeros(size), 1)
 
 
 class ContinuousReferenceTests(unittest.TestCase):
@@ -360,6 +409,122 @@ class StateFeedbackTests(unittest.TestCase):
         self.assertEqual(r.method, 'mpc_terminal_lqr')
         self.assertEqual(r.f_hz, [])
         self.assertIn('不代表', ' '.join(r.warnings))
+
+    def test_luenberger_full_poles_match_actual_update_order_with_fractional_delay(self):
+        for model in ('first', 'second', 'position', 'double'):
+            for delay in (0., .023):
+                c = Config(controller='lqr', model=model, observer='luenberger',
+                           observer_pole_factor=3.5, delay=delay, limit=10000)
+                a, _ = actual_luenberger_matrix(c)
+                r = analyze_frequency(c)
+                with self.subTest(model=model, delay=delay):
+                    assert_roots(self, roots(r), np.linalg.eigvals(a), atol=2e-8)
+                    self.assertFalse(r.stats['ideal_state_feedback'])
+                    self.assertEqual(r.stats['pole_basis'], 'actual_luenberger_previous_posterior_velocity_and_delay')
+
+    def test_luenberger_tracking_curve_and_bandwidth_match_core_matrix(self):
+        c = Config(controller='lqr', model='position', observer='luenberger', limit=10000)
+        a, b = actual_luenberger_matrix(c)
+        r = analyze_frequency(c)
+        def response(f):
+            z = np.exp(2j*np.pi*f*c.dt)
+            return np.linalg.solve(z*np.eye(len(a))-a, b)[0]
+        indices = np.linspace(0, len(r.f_hz)-1, 29, dtype=int)
+        for index in indices:
+            expected = 20*math.log10(abs(response(r.f_hz[index])))
+            self.assertAlmostEqual(r.closed_loop_db[index], expected, places=5)
+        self.assertIs(r.stats['closed_loop_stable'], True)
+        self.assertAlmostEqual(abs(response(r.stats['bandwidth_hz'])), 1/math.sqrt(2), places=7)
+        ideal = analyze_frequency(replace(c, observer='off'))
+        self.assertGreater(abs(r.stats['bandwidth_hz']-ideal.stats['bandwidth_hz']), .001)
+
+    def test_luenberger_matrix_replays_actual_simulate_from_zero(self):
+        c = Config(controller='lqr', model='second', observer='luenberger',
+                   signal='sine', frequency=1.2, target=.3, delay=.023, duration=2, limit=10000)
+        a, b = actual_luenberger_matrix(c)
+        expected = []
+        x = np.zeros(len(a))
+        trace = simulate(c)
+        for reference in trace.r:
+            expected.append(x[0])
+            x = a @ x+b*reference
+        np.testing.assert_allclose(trace.y, expected, rtol=2e-10, atol=2e-11)
+
+    def test_kalman_startup_is_time_varying_and_does_not_claim_actual_poles(self):
+        c = Config(controller='lqr', model='position', observer='kalman')
+        observer = StateObserver(c, kind='kalman', process_var=c.observer_q,
+                                 measurement_var=c.observer_r)
+        observer.update(.1, .2)
+        first_gain = observer._last_gain.copy()
+        observer.update(.1, .2)
+        self.assertGreater(np.max(abs(first_gain-observer._last_gain)), .01)
+        r = analyze_frequency(c)
+        self.assertIsNone(r.stats['closed_loop_stable'])
+        self.assertIsNone(r.stats['spectral_radius'])
+        self.assertIsNone(r.stats['bandwidth_hz'])
+        self.assertEqual(r.closed_loop_poles, [])
+        self.assertEqual(r.closed_loop_db, [])
+        self.assertEqual(r.stats['pole_basis'], 'unknown_kalman_startup_time_varying')
+        self.assertIn('时变', r.explanation)
+        json.dumps(asdict(r), allow_nan=False)
+
+    def test_mpc_observer_remains_explicit_terminal_reference_only(self):
+        for observer in ('luenberger', 'kalman'):
+            r = analyze_frequency(Config(controller='mpc', model='second', observer=observer))
+            self.assertIsNone(r.stats['closed_loop_stable'])
+            self.assertTrue(r.stats['terminal_reference_ideal_state_feedback'])
+            self.assertFalse(r.stats['ideal_state_feedback'])
+            self.assertIn('观测器', ' '.join(r.warnings))
+
+
+class TwoDegreeOfFreedomTests(unittest.TestCase):
+    def test_nondefault_reference_weights_match_executable_pid_transfer(self):
+        c = Config(kp=1.8, ki=3.2, kd=.035, tf=.03, b=.35, c=.6)
+        a, b = actual_pid_matrix(c)
+        f = np.array([.03, .3, 2, 10, 40])
+        _, _, tracked, _ = sampled_loop_response(c, f)
+        for frequency, actual in zip(f, tracked):
+            z = np.exp(2j*np.pi*frequency*c.dt)
+            expected = np.linalg.solve(z*np.eye(4)-a, b)[0]
+            self.assertLess(abs(actual-expected), 1e-11)
+
+    def test_weighted_reference_bandwidth_matches_core_matrix(self):
+        c = Config(kp=1.8, ki=3.2, kd=.035, tf=.03, b=.35, c=.6)
+        a, b = actual_pid_matrix(c)
+        def response(frequency):
+            z = np.exp(2j*np.pi*frequency*c.dt)
+            return np.linalg.solve(z*np.eye(4)-a, b)[0]
+        dc = np.linalg.solve(np.eye(4)-a, b)[0]
+        grid = np.geomspace(.0001, 50, 2000)
+        levels = np.asarray([abs(response(f)) for f in grid])-abs(dc)/math.sqrt(2)
+        index = np.where((levels[:-1] >= 0) & (levels[1:] < 0))[0][0]
+        expected = brentq(lambda f: abs(response(f))-abs(dc)/math.sqrt(2), grid[index], grid[index+1])
+        r = analyze_frequency(c)
+        self.assertAlmostEqual(r.stats['bandwidth_hz'], expected, places=8)
+        default = analyze_frequency(replace(c, b=1, c=0))
+        self.assertGreater(abs(r.stats['bandwidth_hz']-default.stats['bandwidth_hz']), .01)
+
+    def test_setpoint_weights_do_not_change_return_ratio_or_closed_loop_poles(self):
+        c = Config(kp=1.8, ki=3.2, kd=.035, tf=.03, b=.35, c=.6)
+        weighted, default = analyze_frequency(c), analyze_frequency(replace(c, b=1, c=0))
+        self.assertEqual(weighted.magnitude_db, default.magnitude_db)
+        self.assertEqual(weighted.phase_deg, default.phase_deg)
+        self.assertEqual(weighted.closed_loop_poles, default.closed_loop_poles)
+        self.assertEqual(weighted.stats['phase_margin_deg'], default.stats['phase_margin_deg'])
+        self.assertEqual(weighted.stats['gain_margin_db'], default.stats['gain_margin_db'])
+        self.assertNotEqual(weighted.closed_loop_db, default.closed_loop_db)
+
+    def test_integral_separation_is_disclosed_as_integrator_active_local_model(self):
+        c = Config(integral_separation=.01, target=2, limit=10)
+        local = analyze_frequency(c)
+        baseline = analyze_frequency(replace(c, integral_separation=0))
+        self.assertEqual(local.closed_loop_poles, baseline.closed_loop_poles)
+        self.assertEqual(local.stats['linearization_basis'], 'unsaturated_integrator_active')
+        self.assertIn('局部线性化', ' '.join(local.warnings))
+        self.assertIn('非线性全局', ' '.join(local.warnings))
+        # Large-error startup lives outside the local region and can differ.
+        frozen, active = simulate(c), simulate(replace(c, integral_separation=0))
+        self.assertGreater(abs(frozen.y[-1]-active.y[-1]), .3)
 
 
 class ContractsAndLimitsTests(unittest.TestCase):
