@@ -4,6 +4,8 @@
 
 ControlLab is a local, offline workbench for control experiments: acquire data, process signals, identify models, simulate and tune controllers, then review the recorded response. Simulation works without hardware; acquisition expects a device that streams `CL1` frames over a Windows COM port (USB serial or Bluetooth SPP). This is a source-run project, not a hardware-validated or packaged release.
 
+Gitee：<https://gitee.com/apracity/control-theroy>
+
 ## 界面与截图（占位）
 
 <p align="center">
@@ -67,7 +69,7 @@ python verification\run_full_tests.py
 
 该命令运行全部本地测试，包括两档窗口尺寸的原生截图与工具栏/视口检查。截图在独立子进程中用 BitBlt 截取本应用客户区，父进程有 8 秒硬超时；超时或空白会明确 skip，而不是挂起或静默通过。
 
-**最近一次记录（阶段性结果）**：共运行 **494 项，494 项通过，0 跳过、0 失败、0 错误**，耗时约 **307 秒**。`verification/all_tests.json` 保存逐项测试 ID、跳过原因、结果与运行时的源码 SHA-256；若在此之后源码又有改动，应以重新运行的结果为准。这是**软件回归**，不是硬件验收。
+**最近一次记录（阶段性结果）**：共运行 **494 项，494 项通过，0 跳过、0 失败、0 错误**，耗时约 **300 秒**。`verification/all_tests.json` 保存逐项测试 ID、跳过原因、结果与运行时的源码 SHA-256；若在此之后源码又有改动，应以重新运行的结果为准。这是**软件回归**，不是硬件验收。
 
 补充说明：
 
