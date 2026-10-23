@@ -1,0 +1,10 @@
+# 运行依赖
+# Python 3.10+；当前交付回归在 Python 3.11.7 + numpy 1.26.4 + scipy 1.11.4 + pyserial 3.5 上完成。
+numpy>=1.26
+scipy>=1.11
+pyserial>=3.5
+
+# 测试与本地验证的额外依赖（不随运行安装）：
+#   python -m pip install "pillow>=10" "pywin32>=305"
+# Pillow 与 pywin32 只被截图、窗口与快捷方式检查使用，运行 GUI 不需要。
+# 若本机没有 gcc，C 发送端一致性测试会显式跳过，不影响其余测试。

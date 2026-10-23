@@ -1,0 +1,34 @@
+# Python 缓存与构建产物
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.mypy_cache/
+
+# 虚拟环境与 IDE
+.venv/
+venv/
+.idea/
+.vscode/
+
+# 本地数据、备份与导出的实验文件
+data/
+backups/
+exports/*
+# C 发送端模板是协议文档与测试的共同依赖，需要随源码保留
+!exports/telemetry/
+exports/telemetry/*
+!exports/telemetry/clab_telemetry.c
+!exports/telemetry/clab_telemetry.h
+
+# 日志（error.log 等可能含第三方工具的环境信息）
+*.log
+startup_error.log
+
+# 本地验证证据：保留测试入口与辅助脚本，截图/JSON/日志含本机路径，默认不发布
+verification/*
+!verification/*.py
+
+# 依赖本机桌面/快捷方式或仅用于设计的文件
+verify_launch.py
+assets/shortcut_source.png
+*.clab.json

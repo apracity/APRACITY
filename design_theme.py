@@ -1,0 +1,64 @@
+"""Industrial terminal presentation; numerical routines do not depend on this module."""
+
+from tkinter import ttk
+
+MONO = "Consolas"
+PALETTE = {
+    "bg": "#e7e8e2", "card": "#f8f8f2", "ink": "#252a25", "muted": "#596052",
+    "line": "#b9bfb0", "accent": "#e8ed38", "accent_hover": "#f5f873", "field": "#eef0e6",
+    "nav": "#20251f", "nav_hover": "#353c31", "nav_muted": "#b8c0ae", "focus": "#5b654b",
+    "blue": "#335f74", "orange": "#9d632c", "green": "#3f7657", "purple": "#775274",
+    "raw": "#818b79", "grid": "#dde1d5", "grid_minor": "#eceee5", "disabled": "#858d7d",
+}
+
+
+def apply_styles(root, font):
+    p = PALETTE
+    s = ttk.Style(root)
+    s.theme_use("clam")
+    s.configure("TFrame", background=p["bg"])
+    s.configure("Card.TFrame", background=p["card"])
+    s.configure("Panel.TFrame", background=p["card"], borderwidth=1, relief="solid",
+                bordercolor=p["line"], lightcolor=p["line"], darkcolor=p["line"])
+    s.configure("TLabel", background=p["bg"], foreground=p["ink"], font=(font, 10))
+    s.configure("Card.TLabel", background=p["card"])
+    s.configure("Muted.TLabel", background=p["card"], foreground=p["muted"], font=(font, 9))
+    s.configure("Rail.TLabel", background=p["bg"], foreground=p["muted"], font=(MONO, 9))
+    s.configure("Value.TLabel", background=p["card"], foreground=p["ink"], font=(MONO, 23, "bold"))
+    s.configure("TButton", padding=(12, 9), background=p["card"], foreground=p["ink"], borderwidth=1,
+                bordercolor=p["line"], lightcolor=p["line"], darkcolor=p["line"], font=(font, 10), relief="solid")
+    s.map("TButton", background=[("disabled", p["field"]), ("pressed", p["nav"]), ("active", p["field"])],
+          foreground=[("disabled", p["disabled"]), ("pressed", p["card"])],
+          bordercolor=[("focus", p["focus"]), ("active", p["focus"])])
+    s.configure("Accent.TButton", background=p["accent"], foreground=p["ink"], bordercolor=p["ink"],
+                lightcolor=p["accent"], darkcolor=p["accent"], font=(font, 10, "bold"))
+    s.map("Accent.TButton", background=[("disabled", p["field"]), ("pressed", p["ink"]), ("active", p["accent_hover"])],
+          foreground=[("disabled", p["disabled"]), ("pressed", p["accent"]), ("active", p["ink"])],
+          bordercolor=[("focus", p["ink"]), ("active", p["ink"])])
+    s.configure("TEntry", fieldbackground=p["field"], foreground=p["ink"], padding=5, bordercolor=p["line"],
+                lightcolor=p["line"], darkcolor=p["line"], insertcolor=p["ink"])
+    s.map("TEntry", fieldbackground=[("disabled", p["card"])], foreground=[("disabled", p["disabled"])],
+          bordercolor=[("focus", p["focus"])])
+    s.configure("TCombobox", padding=6, fieldbackground=p["field"], background=p["field"], foreground=p["ink"],
+                arrowcolor=p["ink"], bordercolor=p["line"], lightcolor=p["line"], darkcolor=p["line"])
+    s.map("TCombobox", fieldbackground=[("readonly", p["field"])], selectbackground=[("readonly", p["field"])],
+          selectforeground=[("readonly", p["ink"])], bordercolor=[("focus", p["focus"])])
+    s.configure("TCheckbutton", background=p["card"], foreground=p["ink"], indicatorbackground=p["field"],
+                indicatorforeground=p["ink"], indicatormargin=(0, 0, 7, 0))
+    s.map("TCheckbutton", background=[("active", p["card"])], indicatorbackground=[("selected", p["accent"])])
+    s.configure("TNotebook", background=p["bg"], borderwidth=0, tabmargins=(0, 0, 0, 0))
+    s.configure("TNotebook.Tab", padding=(15, 8), background=p["field"], foreground=p["muted"], font=(font, 10),
+                bordercolor=p["line"], lightcolor=p["line"], darkcolor=p["line"])
+    s.map("TNotebook.Tab", background=[("selected", p["accent"]), ("active", p["card"])],
+          foreground=[("selected", p["ink"]), ("active", p["ink"])])
+    s.configure("Vertical.TScrollbar", background=p["line"], troughcolor=p["field"], bordercolor=p["line"],
+                arrowcolor=p["ink"], lightcolor=p["line"], darkcolor=p["line"], arrowsize=12)
+    s.map("Vertical.TScrollbar", background=[("active", p["focus"]), ("pressed", p["focus"])])
+    s.configure("TSeparator", background=p["line"])
+    s.configure("Treeview", rowheight=34, background=p["card"], fieldbackground=p["card"], foreground=p["ink"], font=(font, 10))
+    s.map("Treeview", background=[("selected", p["accent"])], foreground=[("selected", p["ink"])])
+    s.configure("Treeview.Heading", background=p["nav"], foreground=p["card"], font=(font, 10, "bold"), padding=8)
+    root.option_add("*TCombobox*Listbox.background", p["card"])
+    root.option_add("*TCombobox*Listbox.foreground", p["ink"])
+    root.option_add("*TCombobox*Listbox.selectBackground", p["accent"])
+    root.option_add("*TCombobox*Listbox.selectForeground", p["ink"])
