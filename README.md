@@ -99,4 +99,6 @@ powershell -ExecutionPolicy Bypass -File .\packaging\build_windows.ps1 -Python .
 
 生成安装包还需要 Inno Setup。构建输出放在 `dist/`，安装版设置保存在 `%LOCALAPPDATA%\ControlLab`。
 
+本次本机 0.1.1 构建还缺少一项 SciPy 冻结依赖，未通过独立启动检查，暂不发布新版安装包。源码桌面入口已验证可启动，详情见交付说明。
+
 交付情况见 [交付说明](docs/交付说明.md)，修改记录见 [更新记录](docs/CHANGELOG.md)，参与开发见 [贡献说明](docs/CONTRIBUTING.md)。源码使用 [MIT License](LICENSE)。

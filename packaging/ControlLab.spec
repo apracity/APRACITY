@@ -26,7 +26,11 @@ a = Analysis(
     pathex=[str(ROOT)],
     binaries=[],
     datas=datas,
-    hiddenimports=["serial", "serial.tools.list_ports"],
+    hiddenimports=[
+        "serial",
+        "serial.tools.list_ports",
+        "scipy.spatial.transform._rotation_groups",
+    ],
     hookspath=[],
     hooksconfig={},
     runtime_hooks=[],
