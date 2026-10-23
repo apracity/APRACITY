@@ -37,7 +37,15 @@ Gitee：<https://gitee.com/apracity/control-theroy>
 
 其他：顶部“保存实验 / 打开实验”保存数据、处理系数、模型与控制设置、复盘设置及采样元数据；“恢复默认”可撤销；支持导出 CSV、响应图 SVG、C 控制器代码与实验报告。
 
-## 快速开始
+## 下载（Windows 安装包）
+
+- 下载页：<http://54.66.15.119/>
+- 直接下载：<http://54.66.15.119/downloads/ControlLab-0.1.0-Setup.exe>（37.6 MB）
+- SHA-256：`5dc6742cc7dc4c7173b479720dbdbb435437a9b0b116242cb616e9733eacd2e2`
+
+安装到当前用户，不需要管理员权限，也不需要本机 Python。安装包未做商业代码签名，SmartScreen 可能提示“未知发布者”，请先核对 SHA-256。
+
+## 快速开始（源码运行）
 
 环境要求：**Windows 10/11 + Python 3.10 及以上（含 Tkinter）**。当前交付回归在 Python 3.11.7 上完成。
 
