@@ -32,3 +32,9 @@ verification/*
 verify_launch.py
 assets/shortcut_source.png
 *.clab.json
+
+# 本地打包产物
+build/
+dist/
+.venv-build/
+.uv-cache/

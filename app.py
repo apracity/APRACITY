@@ -27,6 +27,7 @@ from review_ui import ReviewPanel
 from health_ui import HealthPanel
 from frequency_ui import FrequencyPanel
 from experiment_report import build_report, report_filename, write_report
+from paths import data_dir, resource_path
 
 ROOT = Path(__file__).resolve().parent
 COLORS = PALETTE
@@ -82,7 +83,7 @@ class App(tk.Tk):
         super().__init__()
         self.withdraw()
         self.title("经典控制实验室")
-        icon = ROOT / "assets" / "control_lab_black_yellow.ico"
+        icon = resource_path("assets", "control_lab_black_yellow.ico")
         if icon.exists():
             self.iconbitmap(str(icon))
         self.geometry("1460x940")
@@ -136,7 +137,7 @@ class App(tk.Tk):
         self.build_health_panels()
         self.build_usage()
         self.show_page("debug")
-        session = ROOT / "data" / "session.json"
+        session = data_dir() / "session.json"
         try:
             config = Config.from_dict(json.loads(session.read_text(encoding="utf-8"))) if session.exists() else Config()
         except (OSError, ValueError, TypeError):
@@ -342,7 +343,7 @@ class App(tk.Tk):
         return cleaned
 
     def load_step_preferences(self, path=None):
-        path = Path(path) if path is not None else ROOT / "data" / "adjustment_steps.json"
+        path = Path(path) if path is not None else data_dir() / "adjustment_steps.json"
         if not path.exists():
             return False
         try:
@@ -358,7 +359,7 @@ class App(tk.Tk):
         return True
 
     def save_step_preferences(self, path=None):
-        path = Path(path) if path is not None else ROOT / "data" / "adjustment_steps.json"
+        path = Path(path) if path is not None else data_dir() / "adjustment_steps.json"
         settings = self.clean_step_preferences({"control": {key: var.get() for key, var in self.field_steps.items()},
                                                 "signal": self.signal_lab._step_cache})
         path.parent.mkdir(exist_ok=True)
@@ -1457,7 +1458,7 @@ class App(tk.Tk):
         self.debug_panel.shutdown()
         try:
             self.save_step_preferences()
-            data = ROOT / "data"
+            data = data_dir()
             data.mkdir(exist_ok=True)
             temp = data / "session.tmp"
             temp.write_text(json.dumps(asdict(self.last_config), ensure_ascii=False, indent=2), encoding="utf-8")

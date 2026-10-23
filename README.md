@@ -143,6 +143,17 @@ ControlLab/
 
 **边界：** 报告是本地证据快照，**不访问设备、不下发参数**；频域结论是名义线性模型的结果，不包含饱和、抗积分饱和、噪声与未建模动态；体检结果是固定快照，继续采集或改参数后需要重新体检；有实测数据时仍需自行核对单位、时间来源、执行器限幅与固件实际参数。报告不能替代真实设备联调或硬件验收。
 
+## 构建 Windows 安装包
+
+需要 Windows、Python 3.10+ 与 [Inno Setup 6](https://jrsoftware.org/isinfo.php)。
+
+```bat
+python -m pip install -r requirements.txt pyinstaller
+powershell -ExecutionPolicy Bypass -File build_windows.ps1
+```
+
+脚本先用 PyInstaller（`ControlLab.spec`）生成 `dist\ControlLab`，再由 Inno Setup（`ControlLab.iss`）生成 `dist\installer\ControlLab-*-Setup.exe`。安装到当前用户目录，运行数据写入 `%LOCALAPPDATA%\ControlLab`，因此安装在 `Program Files` 下也能保存设置。
+
 ## 许可证与非硬件验证免责声明
 
 本项目以 **MIT License** 发布，版权人为 **ControlLab contributors**，年份 **2026**。完整文本见 [LICENSE](LICENSE)。第三方依赖（NumPy、SciPy、pyserial、Pillow、pywin32 等）遵循各自许可证；再分发时请一并核对。

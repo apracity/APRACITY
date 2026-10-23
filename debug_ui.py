@@ -13,6 +13,7 @@ from tkinter import filedialog, messagebox, ttk
 
 from serial_transport import ProtocolParser, SerialReceiver, encode_frame, list_ports
 from sample_metadata import validate_transport_stats
+from paths import resource_path
 
 
 class DebugPanel(ttk.Frame):
@@ -325,7 +326,7 @@ class DebugPanel(ttk.Frame):
         self.event_note.configure(state="disabled")
 
     def load_protocol(self):
-        path=Path(__file__).parent/"protocol.md"
+        path=resource_path("protocol.md")
         text=path.read_text(encoding="utf-8") if path.exists() else "标准帧：CL1,seq,t_ms,u,y,r*CRC16\\n\nCRC16/CCITT-FALSE；u 是实际输入，y 是测量，r 是目标。"
         self.protocol_text.configure(state="normal")
         self.protocol_text.delete("1.0","end")
@@ -336,8 +337,8 @@ class DebugPanel(ttk.Frame):
         folder=filedialog.askdirectory(parent=self,title="导出协议和通用 C 发送例程")
         if not folder:
             return
-        root=Path(__file__).parent
-        sources=[root/"protocol.md",root/"exports"/"telemetry"/"clab_telemetry.c",root/"exports"/"telemetry"/"clab_telemetry.h"]
+        sources=[resource_path("protocol.md"), resource_path("exports", "telemetry", "clab_telemetry.c"),
+                 resource_path("exports", "telemetry", "clab_telemetry.h")]
         try:
             if any((Path(folder)/p.name).exists() for p in sources) and not messagebox.askyesno("替换导出文件","目标目录已有同名文件，是否替换？",parent=self):
                 return
