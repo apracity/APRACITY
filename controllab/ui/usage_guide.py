@@ -183,6 +183,7 @@ class GuidancePanel(ttk.Frame):
             self.step_widgets.append({"card": card, "title": title, "badge": badge, "detail": detail, "button": button})
         self.interpretation = ttk.Label(self.body, text="", style="Card.TLabel", foreground=colors["muted"], font=(font, -11), justify="left", wraplength=1000)
         self.interpretation.pack(fill="x", pady=(3, 0))
+        self._resize_width = None
         self.bind("<Configure>", self._resize)
         self.update_context("signal", {})
         if not compact:
@@ -230,10 +231,13 @@ class GuidancePanel(ttk.Frame):
         self.interpretation.configure(text=content.reading + "  " + content.stopping)
 
     def _resize(self, event):
+        if event.widget is not self or event.width == self._resize_width:
+            return
         width = max(80, (event.width - 58) // 3)
         for widgets in self.step_widgets:
             widgets["detail"].configure(wraplength=width)
         self.interpretation.configure(wraplength=max(100, event.width - 24))
+        self._resize_width = event.width
 
     def set_expanded(self, expanded):
         self.expanded = bool(expanded)

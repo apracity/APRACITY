@@ -563,6 +563,17 @@ class WorkflowUITests(unittest.TestCase):
         app.update()
         self.assertEqual(findings, [], "Clipped controls or toolbar bounds; see layout_findings.json")
 
+    @staticmethod
+    def in_selected_pane(widget):
+        child = widget
+        while child.master is not None:
+            parent = child.master
+            if (isinstance(parent, ttk.Notebook) and str(child) in parent.tabs()
+                    and str(child) != parent.select()):
+                return False
+            child = parent
+        return True
+
     def check_viewport(self, parent, page, width, height, findings):
         app = self.app
         page_left, page_top = parent.winfo_rootx(), parent.winfo_rooty()
@@ -570,7 +581,8 @@ class WorkflowUITests(unittest.TestCase):
         for widget in self.widgets(parent):
             if widget.winfo_class() not in ("TButton", "Button", "TMenubutton", "Menubutton", "TCombobox", "TEntry"):
                 continue
-            if not widget.winfo_ismapped() or self.in_scroll_canvas(widget):
+            if (not widget.winfo_ismapped() or self.in_scroll_canvas(widget)
+                    or not self.in_selected_pane(widget)):
                 continue
             if widget.winfo_class() in ("Button", "Menubutton"):
                 font = tkfont.Font(root=app, font=widget.cget("font"))

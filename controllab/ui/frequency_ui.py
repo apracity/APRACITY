@@ -10,6 +10,7 @@ import tkinter as tk
 from dataclasses import asdict
 from pathlib import Path
 from tkinter import filedialog, ttk
+from controllab.ui.cached_notebook import CachedNotebook
 
 from controllab.core.control_core import SimulationCancelled
 from controllab.ui.frequency_plot import FrequencyPlot
@@ -69,7 +70,7 @@ class FrequencyPanel(ttk.Frame):
             ttk.Label(card, textvariable=value, style="Card.TLabel", font=("Consolas", 15, "bold")).pack(anchor="w", pady=(3, 0))
             ttk.Label(card, textvariable=state, style="Muted.TLabel", font=(font, 8)).pack(anchor="w")
             self.metric_values[key], self.metric_states[key], self.metric_cards[key] = value, state, card
-        self.tabs = ttk.Notebook(self)
+        self.tabs = CachedNotebook(self)
         self.tabs.pack(fill="both", expand=True)
         self.plots, self.plot_pages = {}, {}
         plot_specs = (("magnitude", "开环幅频", "开环 L(z) 幅值", "dB"),
@@ -105,6 +106,7 @@ class FrequencyPanel(ttk.Frame):
             widget.bind("<MouseWheel>", self._scroll_details)
         self.note_label = ttk.Label(self, textvariable=self.note, foreground=colors["muted"], wraplength=950, justify="left")
         self.note_label.pack(fill="x", pady=(7, 0))
+        self._layout_state = (None, None)
         self.bind("<Configure>", self._resize)
         self.bind("<Destroy>", self._on_destroy, add="+")
         self._poll_id = self.after(100, self.poll)
@@ -112,12 +114,17 @@ class FrequencyPanel(ttk.Frame):
     def _resize(self, event):
         if event.widget is self:
             width = max(260, event.width-18)
-            self.progress_label.configure(wraplength=width)
-            self.note_label.configure(wraplength=width)
-            if event.height < 550:
-                self.note_label.pack_forget()
-            elif not self.note_label.winfo_manager():
-                self.note_label.pack(fill="x", pady=(7, 0), before=self.tabs)
+            compact = event.height < 550
+            old_width, was_compact = self._layout_state
+            if width != old_width:
+                self.progress_label.configure(wraplength=width)
+                self.note_label.configure(wraplength=width)
+            if compact != was_compact:
+                if compact:
+                    self.note_label.pack_forget()
+                elif not self.note_label.winfo_manager():
+                    self.note_label.pack(fill="x", pady=(7, 0), before=self.tabs)
+            self._layout_state = (width, compact)
 
     def _resize_details(self, event):
         self.details_canvas.itemconfigure(self._details_window, width=event.width)

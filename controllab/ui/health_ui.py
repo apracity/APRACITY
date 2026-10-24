@@ -10,6 +10,7 @@ import tkinter as tk
 from dataclasses import asdict
 from pathlib import Path
 from tkinter import filedialog, ttk
+from controllab.ui.cached_notebook import CachedNotebook
 
 from controllab.core.control_core import Config, SimulationCancelled
 
@@ -62,7 +63,7 @@ class HealthPanel(ttk.Frame):
             value.pack(anchor="w", pady=(2, 0))
             frame.bind("<Configure>", lambda e, caption=label: caption.configure(wraplength=max(70, e.width-20)))
             self.values[key] = value
-        self.notebook = ttk.Notebook(self)
+        self.notebook = CachedNotebook(self)
         self.notebook.pack(fill="both", expand=True)
         timing, metrics = ttk.Frame(self.notebook), ttk.Frame(self.notebook)
         self.notebook.add(timing, text="时序：每次采样间隔")
@@ -115,6 +116,7 @@ class HealthPanel(ttk.Frame):
         ttk.Button(actions, text="查看频域体检", command=on_frequency, style="Health.TButton").pack(side="left")
         self.note_label = ttk.Label(footer, textvariable=self.note, foreground=colors["muted"], wraplength=1000, justify="left", font=(font, 9))
         self.note_label.pack(fill="x", pady=(4, 0))
+        self._layout_state = (None, None)
         self.bind("<Configure>", self.resize_layout)
         for var in (self.source, self.bandwidth):
             var.trace_add("write", lambda *_: self.invalidate("条件已改变，请重新体检。"))
@@ -124,14 +126,18 @@ class HealthPanel(ttk.Frame):
     def resize_layout(self, event):
         if event.widget is not self:
             return
-        self.note_label.configure(wraplength=max(300, event.width-10))
-        self.source_label.configure(wraplength=max(300, event.width-24))
         compact = event.height < 500
-        if compact and self.source_label.winfo_manager():
-            self.source_label.pack_forget()
-        elif not compact and not self.source_label.winfo_manager():
-            self.source_label.pack(fill="x", pady=(6, 0))
-        self.detail_text.configure(height=4 if compact else 6)
+        width, was_compact = self._layout_state
+        if event.width != width:
+            self.note_label.configure(wraplength=max(300, event.width-10))
+            self.source_label.configure(wraplength=max(300, event.width-24))
+        if compact != was_compact:
+            if compact and self.source_label.winfo_manager():
+                self.source_label.pack_forget()
+            elif not compact and not self.source_label.winfo_manager():
+                self.source_label.pack(fill="x", pady=(6, 0))
+            self.detail_text.configure(height=4 if compact else 6)
+        self._layout_state = (event.width, compact)
 
     def signature(self):
         try:

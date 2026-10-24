@@ -10,6 +10,7 @@ import time
 import tkinter as tk
 from pathlib import Path
 from tkinter import filedialog, messagebox, ttk
+from controllab.ui.cached_notebook import CachedNotebook
 
 from controllab.io.serial_transport import ProtocolParser, SerialReceiver, encode_frame, list_ports
 from controllab.core.sample_metadata import validate_transport_stats
@@ -74,7 +75,7 @@ class DebugPanel(ttk.Frame):
         ttk.Label(toolbar,textvariable=self.connection_note,style="Muted.TLabel",wraplength=1060).pack(fill="x",pady=(10,0))
         self.capture_stats_label = ttk.Label(self,textvariable=self.stats_note,foreground=colors["muted"])
         self.capture_stats_label.pack(fill="x",pady=(0,10))
-        notebook=ttk.Notebook(self)
+        notebook=CachedNotebook(self)
         self.notebook=notebook
         notebook.pack(fill="both",expand=True)
         self.compact_connection = ttk.Frame(self, style="Panel.TFrame", padding=8)
@@ -163,6 +164,8 @@ class DebugPanel(ttk.Frame):
     def toggle_health_layout(self, event=None):
         health = getattr(self, "health_tab", None)
         compact = health is not None and self.notebook.select() == str(health)
+        if compact == getattr(self, "_health_layout_compact", None):
+            return
         if compact:
             self.connection_toolbar.pack_forget()
             self.capture_stats_label.pack_forget()
@@ -171,6 +174,7 @@ class DebugPanel(ttk.Frame):
             self.compact_connection.pack_forget()
             self.connection_toolbar.pack(fill="x", pady=(0, 12), before=self.notebook)
             self.capture_stats_label.pack(fill="x", pady=(0, 10), before=self.notebook)
+        self._health_layout_compact = compact
 
     def refresh_ports(self):
         try:

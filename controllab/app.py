@@ -15,6 +15,7 @@ from controllab.core.control_core import (Config, CONTROLLERS, MODELS, OBSERVERS
                           metrics, simulate, SimulationCancelled)
 from controllab.ui.signal_lab import SignalLab, PARAMETERS
 from controllab.ui.plot_widget import Plot
+from controllab.ui.cached_notebook import CachedNotebook
 from controllab.ui.debug_ui import DebugPanel
 from controllab.ui.identification_ui import IdentificationPanel
 from controllab.io.experiment_state import load_project, save_project, validate_project
@@ -152,7 +153,7 @@ class App(tk.Tk):
         self._sim_poll_id = self.after(80, self.poll_simulation)
         self._startup_id = self.after(180, self.startup_simulation)
         self._usage_poll_id = self.after(350, self.poll_usage)
-        self.after_idle(self.reveal)
+        self._reveal_id = self.after_idle(self.reveal)
 
     def styles(self):
         apply_styles(self,FONT)
@@ -226,6 +227,7 @@ class App(tk.Tk):
         tk.Label(statusbar,textvariable=self.status,bg=COLORS["nav"],fg=COLORS["card"],font=(FONT,9),anchor="w").pack(side="left",fill="x",expand=True,padx=12,pady=7)
 
     def reveal(self):
+        self._reveal_id = None
         if not self._closed:
             self.update_idletasks()
             self.deiconify()
@@ -236,6 +238,9 @@ class App(tk.Tk):
             self.run(background=True, quiet=True)
 
     def show_page(self, key):
+        previous = getattr(self, "current_page", None)
+        if previous == key:
+            return
         if key != "help":
             self._usage_page = key
         self.current_page = key
@@ -245,13 +250,13 @@ class App(tk.Tk):
                  "debug": ("采集验证", "USB / 蓝牙 COM 采集或导入记录，先检查数据协议、丢帧与时间。", "01 / ACQUISITION & VALIDATION"),
                  "review": ("实测复盘", "导入实际调控数据，对比仿真，再计算微调建议并进入下一轮验证。", "05 / RESPONSE REVIEW"),
                  "help": ("使用说明", "选择要做的事，直接点操作卡片；状态会跟随当前实验更新。", "06 / INTERACTIVE GUIDANCE")}
-        self.pages[key].tkraise()
-        for k, button in self.nav_buttons.items():
-            button.configure(bg=COLORS["accent"] if k == key else COLORS["nav"],
-                             fg=COLORS["ink"] if k == key else COLORS["nav_muted"])
         self.page_title.configure(text=names[key][0])
         self.page_subtitle.configure(text=names[key][1])
         self.page_kicker.configure(text=names[key][2])
+        if previous is not None:
+            self.nav_buttons[previous].configure(bg=COLORS["nav"], fg=COLORS["nav_muted"])
+        self.nav_buttons[key].configure(bg=COLORS["accent"], fg=COLORS["ink"])
+        self.pages[key].tkraise()
 
     def section(self, parent, title, subtitle=None):
         header=ttk.Frame(parent,style="Card.TFrame")
@@ -578,7 +583,7 @@ class App(tk.Tk):
         parameter_button.configure(menu=parameter_menu)
         self.parameter_menu = parameter_menu
         ttk.Button(bar, text="登记实机参数 → 复盘", command=self.register_deployed_config).pack(side="right")
-        self.control_tabs = ttk.Notebook(page)
+        self.control_tabs = CachedNotebook(page)
         self.control_tabs.pack(fill="both", expand=True)
         self.manual_page, self.tuning_page = ttk.Frame(self.control_tabs), ttk.Frame(self.control_tabs)
         self.control_tabs.add(self.manual_page, text="手动调试与对照")
@@ -729,10 +734,14 @@ class App(tk.Tk):
 
     def toggle_debug_intake(self, event=None):
         """Health already exposes capture/control actions; keep its chart usable."""
-        if self.debug_panel.notebook.select() == str(self.capture_health_page):
+        compact = self.debug_panel.notebook.select() == str(self.capture_health_page)
+        if compact == getattr(self, "_debug_intake_compact", None):
+            return
+        if compact:
             self.debug_intake.pack_forget()
         elif not self.debug_intake.winfo_manager():
             self.debug_intake.pack(fill="x", pady=(0, 8), before=self.debug_panel)
+        self._debug_intake_compact = compact
 
     def open_capture_health(self):
         self.show_page("debug")
@@ -1438,6 +1447,28 @@ class App(tk.Tk):
         self.reset_menu.entryconfigure(3, state="disabled")
         self.status.set("已撤销恢复默认；辨识、复盘与体检结果需重新计算。")
         return True
+
+    def destroy(self):
+        """Release scheduled work even when closed without saving a session."""
+        if getattr(self, "_destroying", False):
+            return
+        self._destroying = True
+        self._closed = True
+        if hasattr(self, "_sim_generation") and hasattr(self, "status"):
+            self.cancel_simulation()
+        for name in ("pending", "_startup_id", "_sim_poll_id", "_usage_poll_id", "_reveal_id"):
+            job = getattr(self, name, None)
+            if job is not None:
+                self.after_cancel(job)
+                setattr(self, name, None)
+        for name in ("tuning_panel", "review_panel", "frequency_panel", "capture_health",
+                     "review_health", "signal_lab", "identification", "debug_panel"):
+            panel = getattr(self, name, None)
+            if panel is not None:
+                panel.shutdown()
+        # Deliver pending ttk theme notifications while their widgets still exist.
+        self.update_idletasks()
+        super().destroy()
 
     def close(self):
         self._closed = True

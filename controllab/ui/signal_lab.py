@@ -7,6 +7,7 @@ import tkinter as tk
 from pathlib import Path
 from controllab.core.sample_metadata import validate_sequence, validate_transport_stats
 from tkinter import filedialog, messagebox, ttk
+from controllab.ui.cached_notebook import CachedNotebook
 
 import numpy as np
 
@@ -115,7 +116,7 @@ class SignalLab(ttk.Frame):
         right.pack(side="left", fill="both", expand=True)
         self.time_plot = plot_class(right, "原始与处理后", "原始信号单位", height=340, include_zero=False)
         self.time_plot.pack(fill="both", expand=True, pady=(0, 12))
-        lower = ttk.Notebook(right)
+        lower = CachedNotebook(right)
         lower.pack(fill="both", expand=True)
         frequency_frame, residual_frame = ttk.Frame(lower), ttk.Frame(lower)
         lower.add(frequency_frame, text="频谱：哪些频率被改变")

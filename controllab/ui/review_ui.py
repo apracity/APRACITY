@@ -10,6 +10,7 @@ import tkinter as tk
 from dataclasses import asdict
 from pathlib import Path
 from tkinter import filedialog, ttk
+from controllab.ui.cached_notebook import CachedNotebook
 
 from controllab.core.control_core import Config, SimulationCancelled, MODELS, CONTROLLERS
 from controllab.core.sample_metadata import validate_sequence, validate_transport_stats
@@ -70,7 +71,7 @@ class ReviewPanel(ttk.Frame):
         ttk.Button(actions, text="导出复盘", command=self.export).pack(side="right")
         self.progress_label = ttk.Label(self, textvariable=self.progress_note, foreground=colors["muted"])
         self.progress_label.pack(fill="x", pady=(0, 6))
-        self.notebook = ttk.Notebook(self)
+        self.notebook = CachedNotebook(self)
         self.notebook.pack(fill="both", expand=True)
         output, control, residual, details = (ttk.Frame(self.notebook) for _ in range(4))
         for page, label in ((output, "响应：实测 / 仿真"), (control, "控制量：实测 / 仿真"),
@@ -121,6 +122,8 @@ class ReviewPanel(ttk.Frame):
     def toggle_health_layout(self, event=None):
         health = getattr(self, "health_tab", None)
         compact = health is not None and self.notebook.select() == str(health)
+        if compact == getattr(self, "_health_layout_compact", None):
+            return
         if compact:
             for widget in (self.setup_panel, self.action_panel, self.progress_label, self.note_label):
                 widget.pack_forget()
@@ -131,6 +134,7 @@ class ReviewPanel(ttk.Frame):
             self.action_panel.pack(fill="x", pady=(0, 10), before=self.notebook)
             self.progress_label.pack(fill="x", pady=(0, 6), before=self.notebook)
             self.note_label.pack(fill="x", pady=(8, 0), after=self.notebook)
+        self._health_layout_compact = compact
 
     def invalidate(self, reason="记录已改变，请重新计算。"):
         self._generation += 1

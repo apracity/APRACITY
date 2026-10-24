@@ -9,6 +9,7 @@ import tkinter as tk
 from dataclasses import asdict
 from pathlib import Path
 from tkinter import filedialog, ttk
+from controllab.ui.cached_notebook import CachedNotebook
 
 from controllab.core.control_core import CONTROLLERS, MODELS, SimulationCancelled
 from controllab.core.model_identification import identify_model
@@ -71,7 +72,7 @@ class IdentificationPanel(ttk.Frame):
         self.note_label = ttk.Label(self, textvariable=self.application_note, wraplength=1030,
                                    foreground=colors["muted"], justify="left")
         self.note_label.pack(fill="x", pady=(0, 8))
-        self.notebook = ttk.Notebook(self)
+        self.notebook = CachedNotebook(self)
         self.notebook.pack(fill="both", expand=True)
         plots, comparison = ttk.Frame(self.notebook), ttk.Frame(self.notebook)
         self.notebook.add(plots, text="实测输出、模型回放与输入")

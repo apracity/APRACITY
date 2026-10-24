@@ -27,7 +27,11 @@ class Plot(tk.Canvas):
         self.series, self.cursor, self.view_range = [], None, None
         self._selection_start = self._pan_origin = None
         self._legend_font = tkfont.Font(self, font=(FONT, 9))
-        self.bind("<Configure>", lambda event: self.redraw())
+        self._resize_after = None
+        self._last_draw_size = None
+        self._plot_destroyed = False
+        self.bind("<Configure>", self._on_configure)
+        self.bind("<Destroy>", self._on_destroy, add="+")
         self.bind("<Motion>", self.hover)
         self.bind("<Leave>", lambda event: self.delete("cursor"))
         self.bind("<MouseWheel>", self._wheel)
@@ -42,6 +46,30 @@ class Plot(tk.Canvas):
         self.bind("<Double-Button-1>", lambda event: self.reset_view())
         self.bind("<Key-r>", lambda event: self.reset_view())
         self.bind("<Key-R>", lambda event: self.reset_view())
+
+    def _on_configure(self, event):
+        if (not self._plot_destroyed and
+                (event.width, event.height) != self._last_draw_size and
+                self._resize_after is None):
+            self._resize_after = self.after_idle(self._redraw_resized)
+
+    def _redraw_resized(self):
+        self._resize_after = None
+        # Geometry may change several times before idle, or return to its old
+        # size. Draw the final allocation rather than an earlier event's size.
+        if (not self._plot_destroyed and
+                (self.winfo_width(), self.winfo_height()) != self._last_draw_size):
+            self.redraw()
+
+    def _cancel_resize_redraw(self):
+        if self._resize_after is not None:
+            pending, self._resize_after = self._resize_after, None
+            self.after_cancel(pending)
+
+    def _on_destroy(self, event):
+        if event.widget is self:
+            self._plot_destroyed = True
+            self._cancel_resize_redraw()
 
     def set_data(self, series):
         cleaned = []
@@ -201,6 +229,9 @@ class Plot(tk.Canvas):
                 for x, y in self._visible_points(xs, ys)]
 
     def redraw(self):
+        if self._plot_destroyed:
+            return
+        self._cancel_resize_redraw()
         self.delete("all")
         geometry = self.geometry_data()
         left, top, right, bottom, lo, hi, xmax = geometry
@@ -256,6 +287,7 @@ class Plot(tk.Canvas):
         self.create_text(left, footer_y, text=f"{self.x_name} / {self.x_unit}", anchor="w", font=(MONO, 8), fill=PALETTE["muted"])
         if not compact:
             self.create_text(right, footer_y, text="滚轮缩放 · 框选 · 右键平移 · 双击/R复位", anchor="e", font=(FONT, 8), fill=PALETTE["muted"])
+        self._last_draw_size = self.winfo_width(), self.winfo_height()
 
     def _inside(self, event):
         left, top, right, bottom, *_ = self.geometry_data()

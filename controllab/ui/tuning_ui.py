@@ -10,6 +10,7 @@ import tkinter as tk
 from dataclasses import asdict
 from pathlib import Path
 from tkinter import filedialog, ttk
+from controllab.ui.cached_notebook import CachedNotebook
 
 from controllab.core.control_core import Config, SimulationCancelled
 
@@ -56,7 +57,7 @@ class TuningPanel(ttk.Frame):
         self.undo_button.pack(side="left", padx=8)
         ttk.Button(actions, text="导出推荐结果", command=self.export).pack(side="right")
         ttk.Label(actions, textvariable=self.progress_note, style="Muted.TLabel").pack(side="left", padx=8)
-        plots = ttk.Notebook(self)
+        plots = CachedNotebook(self)
         plots.pack(fill="both", expand=True)
         response_page, input_page, metrics_page = ttk.Frame(plots), ttk.Frame(plots), ttk.Frame(plots)
         plots.add(response_page, text="跟踪效果：原参数 / 推荐参数")

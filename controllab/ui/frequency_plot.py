@@ -19,9 +19,35 @@ class FrequencyPlot(tk.Canvas):
         super().__init__(parent, **options)
         self.title, self.unit, self.poles = title, unit, poles
         self.series = []
-        self.bind("<Configure>", lambda event: self.redraw())
+        self._resize_after = None
+        self._last_draw_size = None
+        self._plot_destroyed = False
+        self.bind("<Configure>", self._on_configure)
+        self.bind("<Destroy>", self._on_destroy, add="+")
         self.bind("<Motion>", self.hover)
         self.bind("<Leave>", lambda event: self.delete("cursor"))
+
+    def _on_configure(self, event):
+        if (not self._plot_destroyed and
+                (event.width, event.height) != self._last_draw_size and
+                self._resize_after is None):
+            self._resize_after = self.after_idle(self._redraw_resized)
+
+    def _redraw_resized(self):
+        self._resize_after = None
+        if (not self._plot_destroyed and
+                (self.winfo_width(), self.winfo_height()) != self._last_draw_size):
+            self.redraw()
+
+    def _cancel_resize_redraw(self):
+        if self._resize_after is not None:
+            pending, self._resize_after = self._resize_after, None
+            self.after_cancel(pending)
+
+    def _on_destroy(self, event):
+        if event.widget is self:
+            self._plot_destroyed = True
+            self._cancel_resize_redraw()
 
     def set_data(self, series):
         clean = []
@@ -129,6 +155,9 @@ class FrequencyPlot(tk.Canvas):
         return elements
 
     def redraw(self):
+        if self._plot_destroyed:
+            return
+        self._cancel_resize_redraw()
         self.delete("all")
         for kind, coords, color, a, b, *extra in self._elements():
             if kind == "text":
@@ -139,6 +168,7 @@ class FrequencyPlot(tk.Canvas):
                 self.create_line(*flat, fill=color, width=a, dash=(4, 3) if b else ())
             elif kind == "oval":
                 self.create_oval(*coords, outline=color, width=a)
+        self._last_draw_size = self.winfo_width(), self.winfo_height()
 
     def hover(self, event):
         self.delete("cursor")
