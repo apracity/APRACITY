@@ -155,7 +155,10 @@ class Plot(tk.Canvas):
         span = hi - lo
         if not math.isfinite(span):
             raise ValueError("数据幅值跨度超出绘图范围，请先缩放单位。")
-        padding = span * 0.12 if span else max(abs(lo) * 0.002, 0.12)
+        # Do not magnify a few floating-point rounding steps into a waveform.
+        # The tolerance follows local float spacing, not an absolute sensor unit.
+        numerically_flat = span <= 1024 * math.ulp(max(abs(lo), abs(hi)))
+        padding = max(abs(lo) * 0.002, 1e-12) if numerically_flat else span * 0.12
         lo, hi = lo - padding, hi + padding
         label_width = max(self._legend_font.measure(self._axis_text(value, hi - lo)) for value in (lo, hi))
         left = max(66, min(160, label_width + 16))

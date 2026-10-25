@@ -1,4 +1,5 @@
 import unittest
+import math
 
 import numpy as np
 
@@ -23,6 +24,32 @@ class SignalProcessingTests(unittest.TestCase):
         np.testing.assert_allclose(result.processed, [0, 0, 1, 1, 1])
         result = process_signal(t, [0, 0, 3, 0, 0], "moving_average", {"window": 1})
         np.testing.assert_array_equal(result.processed, [0, 0, 3, 0, 0])
+
+    def test_window_one_is_exact_identity_for_small_sensor_values(self):
+        y = -0.000133 + np.arange(1693) * 1e-9
+        result = process_signal(np.arange(len(y)) * .02, y, "moving_average", {"window": 1})
+        np.testing.assert_array_equal(result.processed, y)
+        self.assertEqual(result.stats["residual_rms"], 0)
+        self.assertFalse(result.stats["raw_constant"])
+
+    def test_constant_gyro_capture_stays_exactly_constant_for_all_windows(self):
+        y = np.full(1693, -0.000133)
+        for window in (1, 11, 1001):
+            with self.subTest(window=window):
+                result = process_signal(np.arange(len(y)) * .02, y, "moving_average", {"window": window})
+                np.testing.assert_array_equal(result.processed, y)
+                self.assertEqual(result.stats["raw_std"], 0)
+                self.assertEqual(result.stats["processed_std"], 0)
+                self.assertTrue(result.stats["raw_constant"])
+                self.assertIn("整段测量值完全相同", result.info)
+
+    def test_offset_moving_average_matches_independent_prefix_means(self):
+        y = 1000 + np.random.default_rng(6050).normal(0, .001, 2107)
+        window = 31
+        result = process_signal(np.arange(len(y)) * .02, y, "moving_average", {"window": window})
+        expected = [math.fsum(y[max(0, i-window+1):i+1]) / min(i+1, window)
+                    for i in range(len(y))]
+        np.testing.assert_allclose(result.processed, expected, rtol=0, atol=3e-13)
 
     def test_median_removes_isolated_impulse_without_changing_constant(self):
         y = np.full(1000, 2.0)

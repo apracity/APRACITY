@@ -472,9 +472,13 @@ class SignalLab(ttk.Frame):
             text += f"\n\n末次卡尔曼增益 K\n{stats['kalman_gain_last']:.5g}"
         elif "bandwidth" in stats:
             text += f"\n\n近似抑制带宽\n{stats['bandwidth']:.5g} Hz"
+        if stats.get("raw_constant"):
+            text = "整段读数相同\n请用轻微运动检查读数更新。\n\n" + text
         self.stats_text.set(text)
         parameters = "，".join(f"{key}={value:g}" for key,value in params.items()) or "不修改样本"
         sampling = "时间非等间隔，频谱基于插值近似。" if stats["irregular"] else "频谱为单边幅度谱，保留直流分量。"
+        if stats.get("raw_constant"):
+            sampling = "整段读数相同，未观测到噪声变化；请检查运动时读数是否更新。零频峰为直流分量。"
         self.feedback.set(f"已应用 {ALGORITHMS[self.key()]}：{parameters}\n{sampling} 完整公式和处理约定见“算法说明”。")
         self.status.set("数据实验已更新  /  " + ALGORITHMS[self.key()])
         return True

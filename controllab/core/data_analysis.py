@@ -144,10 +144,16 @@ def process_signal(t, y, algorithm, params=None, truth=None):
         info = "保留原始样本，不平滑、不改写数据。频谱采用矩形窗，非整周期信号会有频谱泄漏。"
     elif algorithm == "moving_average":
         window = _number(p, "window", 1, min(1001, n), integer=True)
-        cumulative = np.concatenate(([0.0], np.cumsum(work)))
-        end = np.arange(1, n + 1)
-        start = np.maximum(0, end - window)
-        result = (cumulative[end] - cumulative[start]) / (end - start)
+        if window == 1:
+            result = work.copy()
+        else:
+            # Remove the DC offset before accumulation. Constant sensor records
+            # stay constant instead of acquiring cumsum cancellation artefacts.
+            baseline = work[0]
+            cumulative = np.concatenate(([0.0], np.cumsum(work - baseline)))
+            end = np.arange(1, n + 1)
+            start = np.maximum(0, end - window)
+            result = baseline + (cumulative[end] - cumulative[start]) / (end - start)
         info = (f"对最近 {window} 个样本取均值，属于因果处理；开头使用已有样本，不补零。"
                 "窗口增大通常更平滑，但会带来更明显的滞后，也可能削弱真实快速变化。"
                 + ("非等间隔记录按样本数取窗，窗口的实际时长会变化。" if irregular else ""))
@@ -230,9 +236,15 @@ def process_signal(t, y, algorithm, params=None, truth=None):
         "raw_roughness": float(np.std(np.diff(values))),
         "processed_roughness": float(np.std(np.diff(result))),
         "raw_mean": float(np.mean(values)), "processed_mean": float(np.mean(result)),
-        "raw_std": float(np.std(values)), "processed_std": float(np.std(result)),
+        "raw_std": float(np.std(values - values[0])),
+        "processed_std": float(np.std(result - result[0])),
+        "raw_constant": bool(np.all(values == values[0])),
         "raw_peak": float(np.max(np.abs(values))), "processed_peak": float(np.max(np.abs(result))),
     }
+    if stats["raw_constant"]:
+        info += (" 整段测量值完全相同：当前记录看不到噪声变化，不能据此证明传感器无噪声。"
+                 "请在保留本段记录后做轻微运动对照，核对设备读数更新、量程和发送精度；"
+                 "频谱零频处的峰值是直流偏置，不是周期振动。")
     if actual_truth is not None:
         stats["rmse_raw"] = float(np.sqrt(np.mean((values - actual_truth) ** 2)))
         stats["rmse_processed"] = float(np.sqrt(np.mean((result - actual_truth) ** 2)))

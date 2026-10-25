@@ -58,6 +58,23 @@ class PlotTests(unittest.TestCase):
         labels = [self.plot._axis_text(lo + i * (hi - lo) / 4, hi - lo) for i in range(5)]
         self.assertEqual(len(set(labels)), 5)
 
+    def test_roundoff_on_constant_gyro_is_not_drawn_as_large_steps(self):
+        xs = [i * .02 for i in range(1693)]
+        ys = [-0.000133] * len(xs)
+        ys[500] += 8e-18
+        self.plot.set_data([("gyro", "#335f74", xs, ys, False)])
+        geometry = self.plot.geometry_data()
+        points = self.plot._pixel_points(xs, ys, geometry)
+        self.assertLess(max(y for x, y in points) - min(y for x, y in points), .01)
+        lo, hi = geometry[4:6]
+        self.assertEqual(len({self.plot._axis_text(lo+i*(hi-lo)/4, hi-lo) for i in range(5)}), 5)
+
+    def test_real_small_sensor_variation_keeps_local_scale(self):
+        self.plot.set_data([("gyro", "#335f74", [0, 1, 2], [-.000133, -.000132, -.000134], False)])
+        lo, hi = self.plot.geometry_data()[4:6]
+        self.assertLess(hi-lo, 3e-6)
+        self.assertGreater(hi-lo, 2e-6)
+
     def test_include_zero_default_preserves_control_plot_baseline(self):
         other = Plot(self.root, "控制", "单位")
         try:
