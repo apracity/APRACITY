@@ -49,6 +49,28 @@ class SignalWorkflowTests(unittest.TestCase):
         self.lab.destroy()
         self.root.update_idletasks()
 
+    def test_raw_dashed_overlay_and_processed_solid_use_distinct_colors(self):
+        self.lab.set_data(self.t,self.y)
+        processed,raw = self.lab.time_plot.series[:2]
+        self.assertFalse(processed[4])
+        self.assertTrue(raw[4])
+        self.assertNotEqual(raw[1],processed[1])
+        self.assertEqual(raw[3],self.y)
+        self.assertEqual(processed[3],self.lab.result.processed)
+        self.assertIn("虚线",raw[0])
+        self.assertIn("实线",processed[0])
+        self.assertTrue(self.lab.spectrum_plot.series[1][4])
+
+    def test_coincident_curves_are_not_offset_to_distinguish_styles(self):
+        self.lab.algorithm.set(ALGORITHMS["moving_average"])
+        self.lab.rebuild_parameters()
+        self.lab.set_data(self.t,self.y)
+        self.lab.values["window"].set("1")
+        self.assertTrue(self.lab.apply())
+        processed,raw = self.lab.time_plot.series[:2]
+        self.assertEqual(processed[2:4],raw[2:4])
+        self.assertEqual(self.lab.result.stats["residual_rms"],0)
+
     def test_validated_metadata_and_failure_preserves_last_dataset(self):
         self.lab.set_data(self.t, self.y, name="run", u=self.u, r=self.r)
         previous, result = self.lab.dataset, self.lab.result

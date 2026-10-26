@@ -33,6 +33,10 @@ class DebugPanel(ttk.Frame):
         self.rows, self.ports = [], []
         self.live_analysis = tk.BooleanVar(value=False)
         self.frozen = tk.BooleanVar(value=False)
+        self.follow_live = tk.BooleanVar(value=True)
+        self.live_seconds = tk.StringVar(value="10")
+        self.show_reference = tk.BooleanVar(value=True)
+        self.live_note = tk.StringVar(value="等待采样；实时波形独立于同步分析。")
         self.port_var = tk.StringVar()
         self.connection_kind = tk.StringVar(value="蓝牙串口 SPP")
         self.baud_var = tk.StringVar(value="115200")
@@ -71,7 +75,7 @@ class DebugPanel(ttk.Frame):
         ttk.Button(actions,text="断开",width=5,command=self.disconnect).pack(side="left",padx=(0,8))
         ttk.Button(actions,text="模拟采集",width=8,command=self.start_demo).pack(side="left",padx=(0,12))
         ttk.Checkbutton(actions,text="同步分析（最近 1 万点）",variable=self.live_analysis).pack(side="left")
-        ttk.Checkbutton(actions,text="冻结波形",variable=self.frozen).pack(side="left",padx=12)
+        ttk.Checkbutton(actions,text="冻结波形",variable=self.frozen,command=self.refresh_live).pack(side="left",padx=12)
         ttk.Label(toolbar,textvariable=self.connection_note,style="Muted.TLabel",wraplength=1060).pack(fill="x",pady=(10,0))
         self.capture_stats_label = ttk.Label(self,textvariable=self.stats_note,foreground=colors["muted"])
         self.capture_stats_label.pack(fill="x",pady=(0,10))
@@ -92,13 +96,23 @@ class DebugPanel(ttk.Frame):
         notebook.add(packets,text="采集记录")
         notebook.add(protocol,text="传输协议")
         notebook.add(audit,text="算法逐项自检")
-        monitor.rowconfigure(0,weight=3,minsize=140)
-        monitor.rowconfigure(1,weight=2,minsize=120)
+        monitor.rowconfigure(1,weight=3,minsize=140)
+        monitor.rowconfigure(2,weight=2,minsize=120)
         monitor.columnconfigure(0,weight=1)
+        live_tools = ttk.Frame(monitor)
+        live_tools.grid(row=0,column=0,sticky="ew",pady=(4,6))
+        ttk.Checkbutton(live_tools,text="跟随最新",variable=self.follow_live,command=self.refresh_live).pack(side="left")
+        ttk.Label(live_tools,text="显示最近").pack(side="left",padx=(12,4))
+        seconds = ttk.Combobox(live_tools,textvariable=self.live_seconds,values=["5","10","30","60"],state="readonly",width=4)
+        seconds.pack(side="left")
+        seconds.bind("<<ComboboxSelected>>",lambda event:self.refresh_live())
+        ttk.Label(live_tools,text="秒（最多 3000 点）").pack(side="left",padx=(4,12))
+        ttk.Checkbutton(live_tools,text="显示目标 r",variable=self.show_reference,command=self.refresh_live).pack(side="left")
+        ttk.Label(live_tools,textvariable=self.live_note).pack(side="right",padx=8)
         self.live_plot=plot_class(monitor,"设备输出与目标","设备定义单位",height=300,include_zero=False)
-        self.live_plot.grid(row=0,column=0,sticky="nsew",pady=(0,10))
+        self.live_plot.grid(row=1,column=0,sticky="nsew",pady=(0,10))
         self.input_plot=plot_class(monitor,"实际施加输入 u","设备定义单位",height=170)
-        self.input_plot.grid(row=1,column=0,sticky="nsew")
+        self.input_plot.grid(row=2,column=0,sticky="nsew")
         export_bar=ttk.Frame(packets)
         export_bar.pack(fill="x",pady=10)
         ttk.Label(export_bar,text="显示最近 200 条已解析记录；导出保留本次全部有效采样。").pack(side="left")
@@ -193,6 +207,9 @@ class DebugPanel(ttk.Frame):
         if self.rows and not messagebox.askyesno("开始新采集","将清空当前采集缓存；需要保留时请先导出采集 CSV。继续？",parent=self):
             return False
         self.rows=[]
+        self.frozen.set(False)
+        self.follow_live.set(True)
+        self.live_note.set("等待采样；实时波形独立于同步分析。")
         self._sync_generation += 1
         self._sync_revision = 0
         self._sync_pending = None
@@ -298,6 +315,7 @@ class DebugPanel(ttk.Frame):
             if not self.frozen.get():
                 self.draw_live()
                 self._last_draw_count=len(self.rows)
+        self.update_live_note()
         sequence_missing = stats.get("sequence_gaps", "—") if self.rows and self.rows[-1].seq_from_device else "未知"
         crc_errors = stats.get("crc_errors", "—") if self.rows and self.rows[-1].crc_verified else "未提供校验"
         self.stats_note.set(f"有效点 {len(self.rows):,}  /  CRC 错误 {crc_errors}  /  格式错误 {stats.get('malformed','—')}  /  序号缺失 {sequence_missing}  /  队列丢弃 {stats.get('queue_dropped','—')}")
@@ -311,17 +329,38 @@ class DebugPanel(ttk.Frame):
             self.display_audit(result)
         self._tick_id=self.after(100,self.tick)
 
+    def refresh_live(self):
+        """Refresh display controls immediately, including unfreeze without new data."""
+        if not self.frozen.get() and self.rows:
+            self.draw_live()
+            self._last_draw_count = len(self.rows)
+        self.update_live_note()
+
+    def update_live_note(self):
+        if not self.rows:
+            return
+        latest = self.rows[-1]
+        state = "画面冻结" if self.frozen.get() else "跟随最新" if self.follow_live.get() else "查看历史"
+        self.live_note.set(f"{state} · 最新 y {latest.y:.6g}")
+
     def draw_live(self):
         if not self.rows:
             return
         selected=self.rows[-3000:]
+        if self.follow_live.get():
+            cutoff = selected[-1].t_ms - float(self.live_seconds.get()) * 1000
+            selected = [frame for frame in selected if frame.t_ms >= cutoff]
+            # Clear a historical zoom before setting data, so there is one draw.
+            self.live_plot.view_range = self.input_plot.view_range = None
         origin=self.rows[0].t_ms
         times=[(r.t_ms-origin)/1000 for r in selected]
-        self.live_plot.set_data([("测量 y",self.colors["blue"],times,[r.y for r in selected],False),
-                                 ("目标 r",self.colors["orange"],times,[r.r for r in selected],True)])
+        lines = [("测量 y",self.colors["blue"],times,[r.y for r in selected],False)]
+        if self.show_reference.get():
+            lines.append(("目标 r",self.colors["orange"],times,[r.r for r in selected],True))
+        self.live_plot.set_data(lines)
         self.input_plot.set_data([("输入 u",self.colors["green"],times,[r.u for r in selected],False)])
         self.table.delete(*self.table.get_children())
-        for frame in selected[-200:]:
+        for frame in self.rows[-200:]:
             self.table.insert("", "end", values=(frame.seq,f"{(frame.t_ms-origin)/1000:.3f}",f"{frame.u:.6g}",f"{frame.y:.6g}",f"{frame.r:.6g}"))
 
     def recording(self,limit=None):

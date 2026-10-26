@@ -196,9 +196,9 @@ class SignalLab(ttk.Frame):
 
     def _show_unprocessed(self, raw_result):
         data, color = self.dataset, self.colors
-        self.time_plot.set_data([("原始", color["raw"], data["t"], data["signal"], False)])
-        self.spectrum_plot.set_data([("原始频谱", color["raw"], raw_result.frequencies,
-                                     raw_result.raw_spectrum, False)])
+        self.time_plot.set_data([("原始 · 虚线", color["orange"], data["t"], data["signal"], True)])
+        self.spectrum_plot.set_data([("原始频谱 · 虚线", color["orange"], raw_result.frequencies,
+                                     raw_result.raw_spectrum, True)])
         self.residual_plot.set_data([])
         self.stats_text.set("新数据已载入。\n\n请修正参数后重新应用，当前未生成处理后数据。")
 
@@ -448,13 +448,15 @@ class SignalLab(ttk.Frame):
         self.result, self.applied_params = result, params
         self._parameter_cache[self.key()] = dict(params)
         data, color = self.dataset, self.colors
-        lines = [("原始", color["raw"], data["t"], data["signal"], False),
-                 ("处理后", color["blue"], data["t"], result.processed, False)]
+        # Draw dashed raw data last: coincident curves remain visible in the
+        # dash gaps without offsetting either curve or changing the samples.
+        lines = [("处理后 · 实线", color["blue"], data["t"], result.processed, False),
+                 ("原始 · 虚线", color["orange"], data["t"], data["signal"], True)]
         if data["truth"] is not None:
-            lines.append(("参考真值", color["orange"], data["t"], data["truth"], True))
+            lines.append(("参考真值", color["purple"], data["t"], data["truth"], True))
         self.time_plot.set_data(lines)
-        self.spectrum_plot.set_data([("原始频谱", color["raw"], result.frequencies, result.raw_spectrum, False),
-                                     ("处理后频谱", color["blue"], result.frequencies, result.processed_spectrum, False)])
+        self.spectrum_plot.set_data([("处理后频谱 · 实线", color["blue"], result.frequencies, result.processed_spectrum, False),
+                                     ("原始频谱 · 虚线", color["orange"], result.frequencies, result.raw_spectrum, True)])
         residual = [a-b for a,b in zip(data["signal"], result.processed)]
         self.residual_plot.set_data([("移除的成分", color["purple"], data["t"], residual, False)])
         stats = result.stats

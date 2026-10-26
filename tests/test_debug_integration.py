@@ -59,6 +59,63 @@ class DebugIntegrationTests(unittest.TestCase):
         self.panel.after_cancel(self.panel._tick_id)
         self.panel.tick()
 
+    def test_live_waveform_updates_without_publishing_analysis(self):
+        self.panel.start_demo()
+        self.assertFalse(self.panel.live_analysis.get())
+        self.tick()
+        first_end = self.panel.live_plot.series[0][2][-1]
+        self.tick()
+        self.assertGreater(self.panel.live_plot.series[0][2][-1], first_end)
+        self.assertEqual(len(self.panel.rows), 20)
+        self.assertEqual(self.published, [])
+        self.assertIn("最新 y", self.panel.live_note.get())
+
+    def test_live_window_rolls_and_follow_clears_historical_zoom(self):
+        self.panel.rows = [Frame(i,i*20,0,i*.001,0) for i in range(1001)]
+        self.panel.refresh_live()
+        self.assertEqual(self.panel.live_plot.visible_x_range(), (10.,20.))
+        self.panel.live_plot.set_view_range(10,12)
+        self.panel.rows.append(Frame(1001,20020,0,1.001,0))
+        self.panel.refresh_live()
+        xmin,xmax = self.panel.live_plot.visible_x_range()
+        self.assertAlmostEqual(xmin,10.02)
+        self.assertAlmostEqual(xmax,20.02)
+        self.assertEqual(len(self.panel.rows),1002)
+
+    def test_history_zoom_is_preserved_when_follow_is_off(self):
+        self.panel.rows = [Frame(i,i*20,0,i*.001,0) for i in range(1001)]
+        self.panel.follow_live.set(False)
+        self.panel.refresh_live()
+        self.panel.live_plot.set_view_range(2,4)
+        self.panel.rows.append(Frame(1001,20020,0,1.001,0))
+        self.panel.refresh_live()
+        self.assertEqual(self.panel.live_plot.visible_x_range(),(2.,4.))
+
+    def test_freeze_keeps_receiving_and_unfreeze_draws_without_next_batch(self):
+        self.panel.start_demo()
+        self.tick()
+        previous = self.panel.live_plot.series[0][2][-1]
+        self.panel.frozen.set(True)
+        self.tick()
+        self.assertEqual(len(self.panel.rows),20)
+        self.assertEqual(self.panel.live_plot.series[0][2][-1],previous)
+        self.assertIn("画面冻结",self.panel.live_note.get())
+        self.panel.frozen.set(False)
+        self.panel.refresh_live()
+        self.assertGreater(self.panel.live_plot.series[0][2][-1],previous)
+
+    def test_reference_toggle_does_not_change_capture_and_records_stay_complete(self):
+        self.panel.rows = [Frame(i,i*100,0,-.000133,0) for i in range(1001)]
+        self.panel.live_seconds.set("5")
+        self.panel.show_reference.set(False)
+        self.panel.refresh_live()
+        self.assertEqual(len(self.panel.live_plot.series),1)
+        self.assertEqual(len(self.panel.table.get_children()),200)
+        self.assertEqual(len(self.panel.recording()["signal"]),1001)
+        self.panel.show_reference.set(True)
+        self.panel.refresh_live()
+        self.assertEqual(len(self.panel.live_plot.series),2)
+
     def test_demo_never_opens_hardware_and_retains_sample_alignment(self):
         with patch('controllab.ui.debug_ui.SerialReceiver', side_effect=AssertionError("hardware open")):
             self.panel.start_demo()
