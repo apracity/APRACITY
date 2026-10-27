@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import copy
 import csv
 import json
 import math
@@ -51,6 +52,8 @@ class SignalLab(ttk.Frame):
         self.dataset = self.result = None
         self.pending = None
         self.fourier_lab = None
+        self._fourier_publishing = False
+        self.last_fourier_processing = None
         self._scroll_class = scroll_class
         self.values, self.scales = {}, {}
         self._parameter_cache = {}
@@ -138,13 +141,33 @@ class SignalLab(ttk.Frame):
             from controllab.ui.fourier_ui import FourierLab
             self.fourier_lab = FourierLab(self, self.plot_class, self._scroll_class, self.colors, self.font,
                                          lambda: self.dataset,
-                                         lambda t, y: self.set_data(t, y, name="傅里叶合成（模拟）"), self.close_fourier)
+                                         self.receive_fourier_synthetic, self.close_fourier,
+                                         send_result=self.receive_fourier_result)
             from controllab.ui.navigation_focus import register_embedded_overlay
             register_embedded_overlay(self, self.fourier_lab)
         self.fourier_lab.place(x=0, y=0, relwidth=1, relheight=1)
         self.fourier_lab.tkraise()
         self.fourier_lab.set_active(True)
         self.fourier_lab.tabs.focus_set()
+
+    def receive_fourier_synthetic(self, t, y):
+        self._fourier_publishing = True
+        try:
+            self.set_data(t, y, name="傅里叶合成（模拟）")
+        finally:
+            self._fourier_publishing = False
+
+    def receive_fourier_result(self, data):
+        self._fourier_publishing = True
+        try:
+            self.algorithm.set(ALGORITHMS["raw"])
+            self.set_data(data["t"], data["signal"], truth=data.get("truth"), name=data["name"],
+                          u=data.get("u"), r=data.get("r"), seq=data.get("seq"),
+                          transport_stats=data.get("transport_stats"))
+            self.last_fourier_processing = copy.deepcopy(data.get("fourier_processing"))
+        finally:
+            self._fourier_publishing = False
+        self.status.set("离线结果已送入数据处理，已选原始数据避免重复滤波；可保存或继续辨识，设备参数未修改。")
 
     def close_fourier(self):
         if self.fourier_lab is not None:
@@ -182,6 +205,7 @@ class SignalLab(ttk.Frame):
         self.dataset = {"t": [value-origin for value in times], "signal": values,
                         "truth": actual_truth, "u": actual_u, "r": target_r,
                         "name": str(name), "live": bool(live)}
+        self.last_fourier_processing = None
         if sequence is not None:
             self.dataset["seq"] = sequence
         if transport_stats is not None:
@@ -199,6 +223,8 @@ class SignalLab(ttk.Frame):
             success = self.rebuild_parameters()
         if not success:
             self._show_unprocessed(raw_result)
+        if self.fourier_lab is not None and not self._fourier_publishing:
+            self.fourier_lab.recording_changed(live=live)
         return success
 
     @staticmethod
@@ -525,6 +551,8 @@ class SignalLab(ttk.Frame):
                    "raw_signal": list(data["signal"]), "name": self.dataset_name,
                    "processing": {"algorithm": self.key(), "parameters": dict(self.applied_params),
                                   "live": data["live"]}}
+        if self.last_fourier_processing is not None:
+            payload["processing"]["fourier_offline"] = copy.deepcopy(self.last_fourier_processing)
         for key in ("truth", "u", "r"):
             payload[key] = None if data[key] is None else list(data[key])
         self.on_identify(payload)

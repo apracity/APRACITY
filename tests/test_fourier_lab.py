@@ -4,7 +4,7 @@ import numpy as np
 
 from controllab.core.fourier_lab import (Component, alias_frequency, decompose,
     path_reconstruct, path_spectrum, path_vectors, preset_components, preset_path,
-    reconstruct, resample_path, synthesize)
+    reconstruct, reconstruct_band, resample_path, synthesize)
 
 
 class FourierMathTests(unittest.TestCase):
@@ -109,6 +109,39 @@ class FourierMathTests(unittest.TestCase):
         for k in (-1, 1.2, 100, True):
             with self.subTest(k=k), self.assertRaises(ValueError):
                 reconstruct(s, k)
+
+    def test_frequency_band_removes_known_interference_and_preserves_mean(self):
+        t = np.arange(1000)/100
+        wanted = 2+np.cos(2*np.pi*3*t+.4)
+        s = decompose(t, wanted+.3*np.cos(2*np.pi*17*t))
+        rebuilt, mask = reconstruct_band(s, 0, 5)
+        np.testing.assert_allclose(rebuilt, wanted, atol=4e-14)
+        self.assertTrue(mask[0])
+        centered, _ = reconstruct_band(s, 0, 5, keep_mean=False)
+        np.testing.assert_allclose(centered, wanted-2, atol=4e-14)
+
+    def test_constant_data_does_not_create_fft_noise_after_dc_removal(self):
+        t = np.arange(1693)/50
+        y = np.full(len(t), -.000133)
+        s = decompose(t, y)
+        np.testing.assert_array_equal(s["coeff"][1:], 0)
+        for y_out in (reconstruct(s, 3, keep_mean=False)[0], reconstruct_band(s, 0, 25, keep_mean=False)[0]):
+            np.testing.assert_array_equal(y_out, 0)
+
+    def test_band_rejects_out_of_range_and_nonfinite_cutoffs(self):
+        s = decompose(np.arange(100)/50, np.ones(100))
+        for low, high in ((-1, 4), (5, 2), (0, 26), (0, np.nan), (0, np.inf)):
+            with self.subTest(low=low, high=high), self.assertRaises(ValueError):
+                reconstruct_band(s, low, high)
+
+    def test_band_edge_nyquist_and_zero_width_band(self):
+        t = np.arange(100)/100
+        y = 3+2*np.cos(2*np.pi*50*t)
+        s = decompose(t, y)
+        rebuilt, _ = reconstruct_band(s, 50, 50, keep_mean=False)
+        np.testing.assert_allclose(rebuilt, y-3, atol=2e-14)
+        dc, _ = reconstruct_band(s, 0, 0)
+        np.testing.assert_allclose(dc, 3, atol=2e-14)
 
 
 class PathFourierTests(unittest.TestCase):

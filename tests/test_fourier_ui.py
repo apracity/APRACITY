@@ -57,6 +57,8 @@ class FourierUITests(unittest.TestCase):
 
     def test_covered_controls_are_excluded_from_keyboard_traversal(self):
         from controllab.ui.navigation_focus import _registries
+        self.ui.tabs.select(self.ui.panes["synthesis"])
+        self.root.update()
         registry = _registries[self.root]
         self.assertFalse(registry._active(str(self.lab.time_plot)))
         self.assertTrue(registry._active(str(self.ui.component_list)))
@@ -92,6 +94,103 @@ class FourierUITests(unittest.TestCase):
         np.testing.assert_allclose(self.ui.reconstructed, y, atol=1e-14)
         self.assertTrue(self.ui.reconstruction_plot.series[1][4])
         self.assertFalse(self.ui.reconstruction_plot.series[0][4])
+
+    def test_opens_current_recording_instead_of_a_synthetic_default(self):
+        self.assertEqual(self.ui.source_kind, "recording")
+        self.assertEqual(self.ui.current_tab(), "analysis")
+        np.testing.assert_array_equal(self.ui.spectrum["signal"], self.lab.dataset["signal"])
+        self.assertIn(self.lab.dataset["name"], self.ui.source_banner.get())
+
+    def test_first_open_with_irregular_record_does_not_fall_back_to_demo(self):
+        self.ui.shutdown()
+        self.ui.destroy()
+        self.lab.fourier_lab = None
+        self.lab.set_data([0, .01, .024, .03, .04], [1, 2, 3, 4, 5], name="首次打开的不规则记录")
+        self.lab.open_fourier()
+        self.ui = self.lab.fourier_lab
+        self.assertIsNone(self.ui.spectrum)
+        self.assertIn("首次打开的不规则记录", self.ui.source_banner.get())
+        self.assertIn("已清除旧图", self.ui.source_banner.get())
+        self.assertIn("重采样", self.ui.analysis_state.get())
+
+    def test_manual_serial_handoff_replaces_old_synthetic_plot(self):
+        from controllab.io.serial_transport import ProtocolParser, encode_frame
+        from controllab.ui.debug_ui import DebugPanel
+        self.ui.load_analysis("synthetic", select=True)
+        self.assertEqual(len(self.ui.spectrum["signal"]), 200)
+        def receive(data, navigate=False, live=False):
+            self.lab.set_data(data["t"], data["signal"], name=data["name"], u=data["u"], r=data["r"],
+                              seq=data.get("seq"), transport_stats=data.get("transport_stats"), live=live)
+        with patch("controllab.ui.debug_ui.list_ports", return_value=[]):
+            panel = DebugPanel(self.root, Plot, PALETTE, "Microsoft YaHei UI", tk.StringVar(), receive)
+        try:
+            parser = ProtocolParser()
+            panel.rows = parser.feed(b"".join(encode_frame(i, i*20, .5, 2+np.sin(2*np.pi*3*i/50), 1)
+                                               for i in range(600)))
+            panel.source_name = "串口采集交接验证"
+            self.assertTrue(panel.publish(navigate=True))
+            self.root.update()
+            self.assertEqual(self.ui.current_tab(), "analysis")
+            self.assertEqual(self.ui.source_kind, "recording")
+            self.assertEqual(len(self.ui.spectrum["signal"]), 600)
+            self.assertAlmostEqual(self.ui.spectrum["sample_rate"], 50)
+            self.assertEqual(self.ui.source_record["seq"], list(range(600)))
+            self.assertIn("串口采集交接验证", self.ui.source_banner.get())
+        finally:
+            panel.shutdown()
+            panel.destroy()
+
+    def test_live_snapshot_is_stable_and_refresh_notice_is_explicit(self):
+        old = self.ui.spectrum
+        t = np.arange(300)/50
+        self.lab.set_data(t, np.sin(t*4), name="持续采集", live=True)
+        self.assertIs(self.ui.spectrum, old)
+        self.assertIn("有新采集数据", self.ui.source_banner.get())
+        self.assertIn("上次快照", self.ui.source_banner.get())
+        self.ui.load_analysis("recording")
+        self.assertEqual(len(self.ui.spectrum["signal"]), 300)
+
+    def test_band_result_handoff_preserves_metadata_without_double_filtering(self):
+        t = np.arange(500)/50
+        expected = 2+np.sin(2*np.pi*2*t)
+        y = expected+.3*np.cos(2*np.pi*12*t)
+        u, r, seq = [1.]*500, [3.]*500, list(range(500))
+        self.lab.set_data(t, y, u=u, r=r, seq=seq, name="设备原始记录")
+        self.ui.band_high.set("5")
+        self.assertTrue(self.ui.update_analysis())
+        snapshot = self.ui.spectrum
+        self.assertTrue(self.ui.send_reconstructed())
+        np.testing.assert_allclose(self.lab.dataset["signal"], expected, atol=4e-14)
+        np.testing.assert_array_equal(self.lab.result.processed, self.lab.dataset["signal"])
+        self.assertEqual(self.lab.key(), "raw")
+        self.assertEqual(self.lab.dataset["u"], u)
+        self.assertEqual(self.lab.dataset["r"], r)
+        self.assertEqual(self.lab.dataset["seq"], seq)
+        self.assertEqual(self.lab.last_fourier_processing["high"], 5)
+        self.assertIs(self.ui.spectrum, snapshot)
+        self.assertFalse(self.ui.active)
+        self.ui.restore_source()
+        np.testing.assert_array_equal(self.lab.dataset["signal"], y)
+        self.assertEqual(self.lab.dataset["name"], "设备原始记录")
+
+    def test_irregular_manual_handoff_clears_stale_demo_instead_of_faking_success(self):
+        self.ui.load_analysis("synthetic")
+        self.lab.set_data([0, .01, .024, .03, .04], [1, 2, 3, 4, 5], name="不规则记录")
+        self.assertIsNone(self.ui.spectrum)
+        self.assertEqual(self.ui.reconstruction_plot.series, [])
+        self.assertIn("已清除旧图", self.ui.source_banner.get())
+        self.assertFalse(self.ui.send_reconstructed())
+
+    def test_constant_record_dc_removal_is_zero_and_returned_as_such(self):
+        t = np.arange(200)/50
+        self.lab.set_data(t, [-.000133]*200, truth=[0.]*200, name="静止采集")
+        self.ui.remove_mean.set(True)
+        self.assertTrue(self.ui.update_analysis())
+        np.testing.assert_array_equal(self.ui.reconstructed, 0)
+        self.assertIn("整段读数相同", self.ui.analysis_state.get())
+        self.assertTrue(self.ui.send_reconstructed())
+        np.testing.assert_array_equal(self.lab.dataset["signal"], 0)
+        self.assertIsNone(self.lab.dataset["truth"])
 
     def test_frequency_selection_shows_its_individual_contribution(self):
         self.ui.wave_name.set("正弦")

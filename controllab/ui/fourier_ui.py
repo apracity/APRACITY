@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import csv
+import copy
 import math
 import time
 import tkinter as tk
@@ -10,16 +11,21 @@ from tkinter import filedialog, ttk
 import numpy as np
 
 from controllab.core.fourier_lab import (Component, alias_frequency, decompose, path_reconstruct,
-    path_spectrum, path_vectors, preset_components, preset_path, reconstruct, synthesize)
+    path_spectrum, path_vectors, preset_components, preset_path, reconstruct, reconstruct_band, synthesize)
 from controllab.ui.cached_notebook import CachedNotebook
 
 
 class FourierLab(ttk.Frame):
-    def __init__(self, parent, plot_class, scroll_class, colors, font, get_data, send_data, go_back):
+    def __init__(self, parent, plot_class, scroll_class, colors, font, get_data, send_data, go_back, send_result=None):
         super().__init__(parent)
         self.colors, self.font = colors, font
         self.plot_class, self.scroll_class = plot_class, scroll_class
         self.get_data, self.send_data, self.go_back = get_data, send_data, go_back
+        self.send_result = send_result
+        self.source_kind = None
+        self.source_record = None
+        self.snapshot_identity = None
+        self.analysis_applied = None
         self.job = None
         self.playing = False
         self.active = False
@@ -39,6 +45,9 @@ class FourierLab(ttk.Frame):
         ttk.Label(bar, text="傅里叶实验", font=(font, 15, "bold")).pack(side="left", padx=14)
         ttk.Button(bar, text="恢复本实验默认", command=self.reset).pack(side="right")
         ttk.Button(bar, text="导出当前实验 CSV", command=self.export).pack(side="right", padx=6)
+        self.source_banner = tk.StringVar(value="尚未读取记录")
+        ttk.Label(self, textvariable=self.source_banner, wraplength=900,
+                  foreground=colors["blue"]).pack(fill="x", pady=(0, 5))
         self.tabs = CachedNotebook(self)
         self.tabs.pack(fill="both", expand=True)
         self.panes = {}
@@ -51,19 +60,25 @@ class FourierLab(ttk.Frame):
         self._build_analysis()
         transport = ttk.Frame(self)
         transport.pack(side="bottom", fill="x", pady=(6, 0), before=self.tabs)
-        self.play_button = ttk.Button(transport, textvariable=self.play_text, command=self.toggle_play)
+        self.transport_controls = ttk.Frame(transport)
+        self.transport_controls.pack(side="left")
+        self.play_button = ttk.Button(self.transport_controls, textvariable=self.play_text, command=self.toggle_play)
         self.play_button.pack(side="left")
-        ttk.Button(transport, text="单步", command=self.step).pack(side="left", padx=5)
-        ttk.Label(transport, text="动画速度 / 周期每秒").pack(side="left", padx=(8, 4))
-        ttk.Combobox(transport, textvariable=self.speed, values=("0.1", "0.25", "0.5", "1"), width=6,
+        ttk.Button(self.transport_controls, text="单步", command=self.step).pack(side="left", padx=5)
+        ttk.Label(self.transport_controls, text="动画速度 / 周期每秒").pack(side="left", padx=(8, 4))
+        ttk.Combobox(self.transport_controls, textvariable=self.speed, values=("0.1", "0.25", "0.5", "1"), width=6,
                      state="readonly").pack(side="left")
-        ttk.Label(transport, textvariable=self.message, wraplength=360).pack(side="left", padx=14, fill="x", expand=True)
+        self.message_label = ttk.Label(transport, textvariable=self.message, wraplength=360)
+        self.message_label.pack(side="left", padx=14, fill="x", expand=True)
         self.tabs.bind("<<NotebookTabChanged>>", self._tab_changed, add="+")
         self.bind("<Destroy>", self._destroyed, add="+")
         self.refresh_components()
         self.calculate_synthesis()
         self.apply_shape()
-        self.load_analysis("synthetic")
+        # Acquisition/CSV data is the primary path. The synthetic exercises
+        # require an explicit source choice and never masquerade as a device.
+        self.tabs.select(self.panes["analysis"])
+        self.recording_changed(live=False)
 
     def _columns(self, key):
         pane = self.panes[key]
@@ -178,12 +193,32 @@ class FourierLab(ttk.Frame):
 
     def _build_analysis(self):
         left, right = self._columns("analysis")
-        self._note(left, "先载入信号，再调整保留的频率数。按幅值从大到小保留，直流始终保留。频谱横轴表示频率，不表示时间。")
-        ttk.Button(left, text="读取叠加实验", command=lambda: self.load_analysis("synthetic")).pack(fill="x", pady=4)
-        ttk.Button(left, text="读取当前数据处理记录", command=lambda: self.load_analysis("recording")).pack(fill="x", pady=4)
-        self.keep = self._entry(left, "保留非直流频率数", "3")
+        self._note(left, "1 读取记录 → 2 设置频段 → 3 对比结果 → 4 送回数据处理。采集页手动送入第 2 步时会自动更新这里。")
+        ttk.Button(left, text="读取当前原始记录", command=lambda: self.load_analysis("recording"), style="Accent.TButton").pack(fill="x", pady=4)
+        self.analysis_method = tk.StringVar(value="按频段保留（离线）")
+        ttk.Label(left, text="处理方式").pack(anchor="w", pady=(7, 2))
+        ttk.Combobox(left, textvariable=self.analysis_method, state="readonly",
+                     values=("按频段保留（离线）", "按幅值保留 N 项")).pack(fill="x")
+        controls = ttk.Frame(left)
+        controls.pack(fill="x")
+        self.band_controls, self.count_controls = ttk.Frame(controls), ttk.Frame(controls)
+        self.band_low = self._entry(self.band_controls, "频段下限 / Hz", "0")
+        self.band_high = self._entry(self.band_controls, "频段上限 / Hz", "25")
+        self.keep = self._entry(self.count_controls, "保留非直流频率数", "3")
+        self.analysis_method.trace_add("write", lambda *_: self._analysis_mode_changed())
+        self._analysis_mode_changed()
+        self.remove_mean = tk.BooleanVar(value=False)
+        ttk.Checkbutton(left, text="去除均值（查看零偏后的波动）", variable=self.remove_mean).pack(anchor="w", pady=5)
         ttk.Button(left, text="更新重建", command=self.update_analysis, style="Accent.TButton").pack(fill="x", pady=6)
         ttk.Button(left, text="保留全部频率", command=self.keep_all).pack(fill="x", pady=4)
+        actions = ttk.Frame(right)
+        actions.grid(row=0, column=0, sticky="ew", pady=(0, 4))
+        self.apply_result_button = ttk.Button(actions, text="将结果送回数据处理 →", command=self.send_reconstructed,
+                                             state="normal" if self.send_result else "disabled")
+        self.apply_result_button.pack(side="right")
+        ttk.Button(actions, text="恢复输入快照", command=self.restore_source,
+                   state="normal" if self.send_result else "disabled").pack(side="left")
+        ttk.Button(left, text="切换至合成示例", command=lambda: self.load_analysis("synthetic")).pack(fill="x", pady=4)
         self.analysis_info = tk.StringVar()
         ttk.Label(left, textvariable=self.analysis_info, wraplength=245, foreground=self.colors["muted"]).pack(fill="x", pady=8)
         self.bin_list = ttk.Treeview(left, columns=("f", "a", "p"), show="headings", height=7)
@@ -192,11 +227,22 @@ class FourierLab(ttk.Frame):
             self.bin_list.column(key, width=75, stretch=True)
         self.bin_list.pack(fill="x")
         self.bin_list.bind("<<TreeviewSelect>>", self.select_bin)
-        self._note(left, "点击表格可单独查看该频率的波形。表中是最强的 12 个非直流频率格点，采用矩形窗。非整周期会有频谱泄漏；相位相对记录起点，接近零的幅值没有可靠相位。\n\n这能重建采样信号，不能从混叠后的数据唯一恢复原始高频。")
+        self._note(left, "按频段是整段离线频域截断，会有端点振铃，不等同于设备上的实时低通。直流由去均值选项独立决定。\n\n频率表列最强的 12 项；点击可查看单项波形。非整周期有频谱泄漏，接近零的幅值没有可靠相位。")
+        self.analysis_state = tk.StringVar()
+        ttk.Label(right, textvariable=self.analysis_state, wraplength=550, foreground=self.colors["muted"]).grid(row=1, column=0, sticky="ew", pady=(0, 5))
         self.reconstruction_plot = self.plot_class(right, "原始采样与频率重建", "幅值", height=250, include_zero=False)
-        self.reconstruction_plot.pack(fill="both", expand=True, pady=(0, 8))
+        self.reconstruction_plot.grid(row=2, column=0, sticky="nsew", pady=(0, 8))
         self.analysis_plot = self.plot_class(right, "全频谱与保留频谱（单边）", "幅值", x_name="f", x_unit="Hz", height=200)
-        self.analysis_plot.pack(fill="both", expand=True)
+        self.analysis_plot.grid(row=3, column=0, sticky="nsew")
+        right.columnconfigure(0, weight=1)
+        right.rowconfigure(2, weight=1, minsize=135)
+        right.rowconfigure(3, weight=1, minsize=135)
+
+    def _analysis_mode_changed(self):
+        self.band_controls.pack_forget()
+        self.count_controls.pack_forget()
+        selected = self.band_controls if self.analysis_method.get() == "按频段保留（离线）" else self.count_controls
+        selected.pack(fill="x")
 
     def guard(self, action):
         try:
@@ -281,37 +327,93 @@ class FourierLab(ttk.Frame):
             if source == "synthetic":
                 t, y = self.synthetic
                 name = "波形叠加实验（已应用参数）"
+                data = {"t": t.tolist(), "signal": y.tolist(), "name": name,
+                        "truth": None, "u": None, "r": None}
+                target = None
             else:
                 data = self.get_data()
                 if not data:
                     raise ValueError("请先在数据处理页导入或接收数据。")
                 t, y, name = data["t"], data["signal"], data.get("name", "记录")
+                target = data
             candidate = decompose(t, y)
             self.spectrum, self.analysis_name = candidate, name
+            self.source_kind, self.source_record = source, copy.deepcopy(data)
+            self.snapshot_identity = target
+            self.analysis_method.set("按频段保留（离线）" if source == "recording" else "按幅值保留 N 项")
+            self.band_low.set("0")
+            self.band_high.set(format(candidate["sample_rate"]/2, ".15g"))
             self.keep.set(str(min(3, len(candidate["order"]))))
+            self.remove_mean.set(False)
+            self.source_banner.set(f"分解来源：{name}  ·  {len(y):,} 点  ·  {candidate['sample_rate']:.6g} Hz  ·  已读取快照")
+            self.apply_result_button.configure(state="normal" if self.send_result else "disabled")
             self.update_analysis()
             if select:
                 self.tabs.select(self.panes["analysis"])
         return self.guard(apply)
 
+    def recording_changed(self, live=False):
+        data = self.get_data()
+        if data is None:
+            self.source_banner.set("尚无记录，请先采集或导入 CSV，再读取当前原始记录。")
+            self.apply_result_button.configure(state="disabled")
+            return
+        if data is self.snapshot_identity:
+            return
+        if live:
+            # Keep a stable analysis window while acquisition continues. This
+            # banner prevents a snapshot from looking like live current data.
+            self.source_banner.set(f"有新采集数据：{data.get('name', '记录')} · {len(data['t']):,} 点；点击“读取当前原始记录”刷新。下图仍为上次快照。")
+            return
+        self.pause()
+        if not self.load_analysis("recording", select=True):
+            self.spectrum = self.source_record = self.analysis_applied = None
+            self.source_kind = None
+            self.reconstruction_plot.set_data([])
+            self.analysis_plot.set_data([])
+            self.bin_list.delete(*self.bin_list.get_children())
+            self.analysis_info.set("新记录尚未分解。"+self.message.get())
+            self.analysis_state.set(self.message.get())
+            self.source_banner.set(f"新记录：{data.get('name', '记录')} · 未应用；下方已清除旧图，请检查时间戳。")
+            self.apply_result_button.configure(state="disabled")
+
     def update_analysis(self):
         def apply():
             if self.spectrum is None:
                 raise ValueError("请先载入信号。")
-            count = int(self.keep.get())
             s = self.spectrum
-            y, mask = reconstruct(s, count)
+            keep_mean = not self.remove_mean.get()
+            method = self.analysis_method.get()
+            if method == "按频段保留（离线）":
+                low, high = float(self.band_low.get()), float(self.band_high.get())
+                y, mask = reconstruct_band(s, low, high, keep_mean=keep_mean)
+                description = f"频段 {low:g}～{high:g} Hz"
+                parameters = {"mode": "band", "low": low, "high": high, "remove_mean": not keep_mean}
+            else:
+                count = int(self.keep.get())
+                y, mask = reconstruct(s, count, keep_mean=keep_mean)
+                description = f"按幅值保留 {count} 项"
+                parameters = {"mode": "largest", "count": count, "remove_mean": not keep_mean}
+            count = int(np.count_nonzero(mask[1:]))
             self.reconstructed, self.retained = y, mask
+            self.analysis_applied = parameters
             self.reconstruction_plot.set_data([("重建", self.colors["blue"], s["t"], y, False),
                                                ("原始", self.colors["orange"], s["t"], s["signal"], True)])
             self.analysis_plot.set_data([("保留", self.colors["blue"], s["frequency"], np.where(mask, s["amplitude"], 0), False),
                                         ("全部", self.colors["orange"], s["frequency"], s["amplitude"], True)])
             rms = float(np.sqrt(np.mean((y-s["signal"])**2)))
-            self.analysis_info.set(f"来源：{self.analysis_name}\n{len(y)} 点 · {s['sample_rate']:.6g} Hz\n频率间隔 {s['resolution']:.6g} Hz\n直流（均值）：{s['coeff'][0].real:.6g}\n保留 {count}/{len(s['order'])} 个非直流频率\n重建残差 RMS：{rms:.6g}\n残差小只表示更接近这段采样，不等于去噪准确。")
+            constant = bool(np.all(s["signal"] == s["signal"][0]))
+            detail = ("整段读数相同：仅有直流；去均值后应为零。此记录不能用于估计运动频率或漂移。" if constant
+                      else "按频段截断为离线处理，可能有端点振铃；残差小不等于去噪准确。")
+            if not keep_mean:
+                detail += " 去均值改变输出原点，输入 u 和目标 r 不自动修改；用于辨识前需核对工作点。"
+            self.analysis_info.set(f"来源：{self.analysis_name}\n{len(y)} 点 · {s['sample_rate']:.6g} Hz\n频率间隔 {s['resolution']:.6g} Hz\n原始均值：{s['coeff'][0].real:.6g}\n{description} · {'已去均值' if not keep_mean else '保留均值'}\n保留 {count}/{len(s['order'])} 个非直流频率\n残差 RMS：{rms:.6g}\n{detail}")
+            brief = "\n整段读数相同，仅有直流；去均值后为零。" if constant else ""
+            self.analysis_state.set(f"{description} · {'去均值' if not keep_mean else '保留均值'} · 残差 RMS {rms:.5g}"+brief)
             self.bin_list.delete(*self.bin_list.get_children())
             for k in s["order"][:12]:
                 self.bin_list.insert("", "end", iid=str(k), values=(f"{s['frequency'][k]:.5g}", f"{s['amplitude'][k]:.5g}", f"{s['phase'][k]:.4g}"))
-            self.message.set("重建已更新。读取真实记录时取一份快照，后续采集不会覆盖本实验。")
+            self.message.set("结果已更新；右上可送回数据处理。读取的是原始记录，不是数据处理页的“处理后”曲线。")
         return self.guard(apply)
 
     def select_bin(self, event=None):
@@ -328,8 +430,41 @@ class FourierLab(ttk.Frame):
 
     def keep_all(self):
         if self.spectrum is not None:
+            self.analysis_method.set("按频段保留（离线）")
+            self.band_low.set("0")
+            self.band_high.set(format(self.spectrum["sample_rate"]/2, ".15g"))
+            self.remove_mean.set(False)
             self.keep.set(str(len(self.spectrum["order"])))
             self.update_analysis()
+
+    def send_reconstructed(self):
+        if self.send_result is None or not self.update_analysis():
+            return False
+        data = copy.deepcopy(self.source_record)
+        data["t"] = self.spectrum["t"].tolist()
+        data["signal"] = self.reconstructed.tolist()
+        p = self.analysis_applied
+        method = f"{p['low']:g}～{p['high']:g} Hz" if p["mode"] == "band" else f"保留 {p['count']} 项"
+        data["name"] = f"{self.analysis_name} / 傅里叶离线 {method}"+ (" / 去均值" if p["remove_mean"] else "")
+        data["fourier_processing"] = dict(p)
+        if p["remove_mean"]:
+            data["truth"] = None  # changed output origin; do not claim absolute accuracy
+        try:
+            self.send_result(data)
+        except (ValueError, TypeError, OverflowError) as exc:
+            self.message.set(f"结果未送回：{exc}")
+            return False
+        self.go_back()
+        return True
+
+    def restore_source(self):
+        if self.source_record is None or self.send_result is None:
+            return False
+        data = copy.deepcopy(self.source_record)
+        data["fourier_processing"] = None
+        self.send_result(data)
+        self.go_back()
+        return True
 
     def apply_shape(self):
         def apply():
@@ -463,6 +598,12 @@ class FourierLab(ttk.Frame):
         self.pause()
         mode = self.current_tab()
         self.play_button.configure(state="disabled" if mode == "analysis" else "normal")
+        if mode == "analysis":
+            self.transport_controls.pack_forget()
+            self.message_label.configure(wraplength=880)
+        else:
+            self.transport_controls.pack(side="left", before=self.message_label)
+            self.message_label.configure(wraplength=360)
         self.message.set({"synthesis": "选择分量后修改；左侧设置可滚动。切到旋转向量可播放观察输出。",
                           "path": "调整圆数并更新，再播放或单步观察；也可在画布手绘。",
                           "analysis": "载入信号，改变保留频率数；点击频率表可查看单个分量。"}[mode])
@@ -519,10 +660,13 @@ class FourierLab(ttk.Frame):
         self.speed.set("0.25")
         self.apply_wave()
         self.apply_shape()
-        self.load_analysis("synthetic")
+        self.load_analysis("recording")
         self.message.set("傅里叶实验已恢复默认；数据处理中的记录保持原样。")
 
     def export(self):
+        if self.current_tab() == "analysis" and self.spectrum is None:
+            self.message.set("没有可导出的分解记录，请先读取数据。")
+            return
         path = filedialog.asksaveasfilename(parent=self, title="导出当前傅里叶实验", defaultextension=".csv", filetypes=[("CSV", "*.csv")])
         if not path:
             return

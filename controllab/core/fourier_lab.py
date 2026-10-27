@@ -70,6 +70,11 @@ def decompose(t, values):
         raise ValueError("本实验需要等间隔采样；请先检查时间戳并重采样。")
     n = len(values)
     coeff = np.fft.rfft(values) / n
+    if np.all(values == values[0]):
+        # A constant record has exactly one DC component. Do not display FFT
+        # roundoff as sensor noise after removing its mean.
+        coeff[:] = 0
+        coeff[0] = values[0]
     amplitude = np.abs(coeff)
     amplitude[1:] *= 2
     if n % 2 == 0:
@@ -80,12 +85,25 @@ def decompose(t, values):
             "resolution": 1/(n*dt), "order": np.argsort(-amplitude[1:], kind="stable")+1}
 
 
-def reconstruct(spectrum, count):
+def reconstruct(spectrum, count, keep_mean=True):
     if isinstance(count, bool) or int(count) != count or not 0 <= count <= len(spectrum["order"]):
         raise ValueError("保留分量数超出范围。")
     mask = np.zeros(len(spectrum["coeff"]), dtype=bool)
-    mask[0] = True  # DC is always retained, including negative means.
+    mask[0] = bool(keep_mean)
     mask[spectrum["order"][:int(count)]] = True
+    coeff = np.where(mask, spectrum["coeff"], 0)
+    return np.fft.irfft(coeff*len(spectrum["signal"]), n=len(spectrum["signal"])), mask
+
+
+def reconstruct_band(spectrum, low, high, keep_mean=True):
+    """Offline rectangular frequency mask, not a causal device filter."""
+    low, high = float(low), float(high)
+    nyquist = spectrum["sample_rate"] / 2
+    if not (math.isfinite(low) and math.isfinite(high) and 0 <= low <= high <= nyquist*(1+1e-12)):
+        raise ValueError(f"保留频段须满足 0 ≤ 下限 ≤ 上限 ≤ {nyquist:.6g} Hz。")
+    f = spectrum["frequency"]
+    mask = (f >= low) & (f <= high)
+    mask[0] = bool(keep_mean)  # mean is an independent, explicit choice
     coeff = np.where(mask, spectrum["coeff"], 0)
     return np.fft.irfft(coeff*len(spectrum["signal"]), n=len(spectrum["signal"])), mask
 

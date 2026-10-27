@@ -146,6 +146,9 @@ class IdentificationPanel(ttk.Frame):
         has_input = dataset.get("u") is not None
         self.name.set(f"{dataset.get('name', '采样记录')}  /  {len(dataset['t']):,} 点  /  " + ("含实际输入 u" if has_input else "缺少实际输入 u，请回第 1 步映射输入列"))
         self.application_note.set("自动比较至少需要 60 点及多次变化的输入；目标 r 不能代替实际输入 u。")
+        processing = dataset.get("processing")
+        if isinstance(processing, dict) and processing.get("fourier_offline"):
+            self.application_note.set("当前 y 是傅里叶离线重建，拟合不能代替原始记录验证；使用了未来样本，不代表设备实时滤波。去均值后请核对工作点与目标坐标。")
         self.note.set("默认比较一阶、二阶、积分惯性与双积分对象，使用原始 y。训练段拟合、留出段比较回放，选型仍需新数据复核。\n"
                       "滚轮缩放、拖拽选区；双击恢复。闭环含噪数据可能有偏。候选误差接近或激励不足时，不直接应用。")
         self.output_plot.reset_view()
