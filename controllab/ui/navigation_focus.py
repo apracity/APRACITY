@@ -19,6 +19,7 @@ class _FocusRegistry:
     def __init__(self, root):
         self._root = weakref.ref(root)
         self._notebooks = weakref.WeakSet()
+        self._overlays = weakref.WeakKeyDictionary()
         self._bindings = weakref.WeakKeyDictionary()
         self._activations = weakref.WeakKeyDictionary()
         self._pending_activations = weakref.WeakKeyDictionary()
@@ -83,6 +84,11 @@ class _FocusRegistry:
             return False
         try:
             ancestors = self._ancestors(str(path))
+            for owner, reference in tuple(self._overlays.items()):
+                overlay = reference()
+                if (overlay is not None and str(owner) in ancestors and overlay.winfo_exists()
+                        and overlay.winfo_manager() and str(overlay) not in ancestors):
+                    return False
             for notebook in tuple(self._notebooks):
                 if str(notebook) not in ancestors:
                     continue
@@ -204,6 +210,7 @@ class _FocusRegistry:
             for notebook in tuple(self._pending_activations):
                 self._cancel_activation(notebook)
             self._notebooks.clear()
+            self._overlays.clear()
             self._bindings.clear()
             self._activations.clear()
             self._root_bindings.clear()
@@ -224,3 +231,13 @@ def register_cached_notebook(notebook):
         registry = _FocusRegistry(root)
         _registries[root] = registry
     registry.register(notebook)
+
+
+def register_embedded_overlay(owner, overlay):
+    """Skip covered controls while retaining their cached layout and state."""
+    root = owner.winfo_toplevel()
+    registry = _registries.get(root)
+    if registry is None:
+        registry = _FocusRegistry(root)
+        _registries[root] = registry
+    registry._overlays[owner] = weakref.ref(overlay)

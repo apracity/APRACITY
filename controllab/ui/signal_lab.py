@@ -50,6 +50,8 @@ class SignalLab(ttk.Frame):
         self.on_health = on_health
         self.dataset = self.result = None
         self.pending = None
+        self.fourier_lab = None
+        self._scroll_class = scroll_class
         self.values, self.scales = {}, {}
         self._parameter_cache = {}
         self._step_cache = {}
@@ -60,6 +62,9 @@ class SignalLab(ttk.Frame):
         self.feedback = tk.StringVar(value="")
         self.stats_text = tk.StringVar(value="")
         self.auto = tk.BooleanVar(value=True)
+        exploration = ttk.Frame(self)
+        exploration.pack(fill="x", pady=(0, 6))
+        ttk.Button(exploration, text="傅里叶实验：叠加 · 旋转圆 · 分解重建", command=self.open_fourier).pack(side="left")
         toolbar = ttk.Frame(self)
         toolbar.pack(fill="x", pady=(0, 12))
         ttk.Button(toolbar, text="导入数据", style="Accent.TButton", command=self.import_data).pack(side="left")
@@ -127,6 +132,28 @@ class SignalLab(ttk.Frame):
         self.residual_plot.pack(fill="both", expand=True)
         ttk.Label(right, textvariable=self.feedback, foreground=colors["muted"], wraplength=850, font=(font, 9)).pack(fill="x", pady=(12, 0))
         self.load_demo()
+
+    def open_fourier(self):
+        if self.fourier_lab is None:
+            from controllab.ui.fourier_ui import FourierLab
+            self.fourier_lab = FourierLab(self, self.plot_class, self._scroll_class, self.colors, self.font,
+                                         lambda: self.dataset,
+                                         lambda t, y: self.set_data(t, y, name="傅里叶合成（模拟）"), self.close_fourier)
+            from controllab.ui.navigation_focus import register_embedded_overlay
+            register_embedded_overlay(self, self.fourier_lab)
+        self.fourier_lab.place(x=0, y=0, relwidth=1, relheight=1)
+        self.fourier_lab.tkraise()
+        self.fourier_lab.set_active(True)
+        self.fourier_lab.tabs.focus_set()
+
+    def close_fourier(self):
+        if self.fourier_lab is not None:
+            self.fourier_lab.set_active(False)
+            self.fourier_lab.place_forget()
+
+    def fourier_page_visible(self, visible):
+        if self.fourier_lab is not None:
+            self.fourier_lab.set_active(bool(visible and self.fourier_lab.winfo_manager()))
 
     def key(self):
         return next(k for k, label in ALGORITHMS.items() if label == self.algorithm.get())
@@ -697,6 +724,8 @@ class SignalLab(ttk.Frame):
             messagebox.showerror("参数未载入",str(exc),parent=self)
 
     def shutdown(self):
+        if self.fourier_lab is not None:
+            self.fourier_lab.shutdown()
         if self.pending:
             self.after_cancel(self.pending)
             self.pending = None

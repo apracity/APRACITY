@@ -244,6 +244,8 @@ class App(tk.Tk):
         if key != "help":
             self._usage_page = key
         self.current_page = key
+        if hasattr(self, "signal_lab"):
+            self.signal_lab.fourier_page_visible(key == "signal")
         names = {"signal": ("数据处理", "对照原始与处理后波形，检查噪声与时序，再送入建模辨识。", "02 / DATA PROCESSING"),
                  "data": ("建模辨识", "自动比较常用模型，核对验证误差，一键应用模型和建议控制器。", "03 / SYSTEM IDENTIFICATION"),
                  "sim": ("控制调试", "确认辨识得到的模型与控制器，仿真通过后登记实机设置。", "04 / CONTROL DEBUGGING"),
