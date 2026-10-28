@@ -108,6 +108,52 @@ def reconstruct_band(spectrum, low, high, keep_mean=True):
     return np.fft.irfft(coeff*len(spectrum["signal"]), n=len(spectrum["signal"])), mask
 
 
+def reconstruct_selected(spectrum, indices, keep_mean=True):
+    """Reconstruct conjugate pairs of explicitly selected real-DFT bins."""
+    indices = tuple(indices)
+    last = len(spectrum["coeff"])-1
+    if any(isinstance(k, (bool, np.bool_)) or not isinstance(k, (int, np.integer)) or not 0 <= k <= last
+           for k in indices):
+        raise ValueError("请选择当前记录中的有效整数频率格点。")
+    mask = np.zeros(last+1, dtype=bool)
+    mask[list(indices)] = True
+    mask[0] = bool(keep_mean)
+    coeff = np.where(mask, spectrum["coeff"], 0)
+    return np.fft.irfft(coeff*len(spectrum["signal"]), n=len(spectrum["signal"])), mask
+
+
+def frequency_probe(spectrum, index, remove_mean=False):
+    """Show the DFT inner product as winding samples, then reconstruct one bin.
+
+    Kernels use n/N exactly, matching the FFT's uniform sampling grid. The
+    one-sided amplitude doubles conjugate partners except DC and Nyquist.
+    """
+    last = len(spectrum["coeff"])-1
+    if isinstance(index, (bool, np.bool_)) or not isinstance(index, (int, np.integer)) or not 0 <= index <= last:
+        raise ValueError("探测频率必须对应当前记录的整数格点。")
+    n = len(spectrum["signal"])
+    angle = 2*np.pi*index*np.arange(n)/n
+    values = spectrum["signal"].copy()
+    coefficient = spectrum["coeff"][index]
+    if remove_mean:
+        values -= spectrum["coeff"][0].real
+        if index == 0:
+            coefficient = 0j
+    wound = values*np.exp(-1j*angle)
+    prefix_mean = np.cumsum(wound)/np.arange(1, n+1)
+    # Use the exact same final coefficient as the FFT (including constant-data
+    # roundoff handling). Intermediate means still represent the partial record.
+    prefix_mean[-1] = coefficient
+    factor = 1 if index == 0 or (n % 2 == 0 and index == n//2) else 2
+    amplitude = factor*abs(coefficient)
+    phase = float(np.angle(coefficient))
+    wave = amplitude*np.cos(angle+phase)
+    return {"index": int(index), "frequency": float(spectrum["frequency"][index]),
+            "signal": values, "wound": wound, "prefix_mean": prefix_mean,
+            "coefficient": coefficient, "amplitude": float(amplitude), "phase": phase,
+            "factor": factor, "wave": wave, "angle": angle+phase}
+
+
 def resample_path(points, count=512):
     z = np.asarray(points, dtype=complex)
     if z.ndim != 1 or not 3 <= len(z) <= 20000 or not np.all(np.isfinite(z)):
