@@ -154,6 +154,36 @@ def frequency_probe(spectrum, index, remove_mean=False):
             "factor": factor, "wave": wave, "angle": angle+phase}
 
 
+def projection_frame(spectrum, index, sample, selected=(), remove_mean=False):
+    """Numeric frame behind the visible circle -> projection -> sample mapping.
+
+    The teaching circle uses x=A*sin(theta), vertical=A*cos(theta), with
+    clockwise angle measured from the top. All times use the FFT sampling grid.
+    """
+    n, last = len(spectrum["signal"]), len(spectrum["coeff"])-1
+    selected = tuple(selected)
+    if any(isinstance(k, (bool, np.bool_)) or not isinstance(k, (int, np.integer)) or not 0 <= k <= last
+           for k in (index, *selected)):
+        raise ValueError("请选择有效的整数频率格点。")
+    if isinstance(sample, (bool, np.bool_)) or not isinstance(sample, (int, np.integer)) or not 0 <= sample < n:
+        raise ValueError("请选择当前记录中的有效采样点。")
+    def component(k):
+        coeff = 0j if k == 0 and remove_mean else spectrum["coeff"][k]
+        factor = 1 if k == 0 or (n % 2 == 0 and k == n//2) else 2
+        amplitude = float(factor*abs(coeff))
+        phase = float(np.angle(coeff))
+        theta = 2*np.pi*k*sample/n+phase
+        return amplitude, phase, theta, float(amplitude*np.cos(theta))
+    amplitude, phase, theta, value = component(index)
+    mean = 0. if remove_mean else float(spectrum["coeff"][0].real)
+    terms = [(int(k), component(k)[3]) for k in sorted(set(selected)) if k != 0]
+    return {"sample": int(sample), "t": float(sample/spectrum["sample_rate"]),
+            "frequency": float(spectrum["frequency"][index]), "amplitude": amplitude,
+            "phase": phase, "theta": float(theta), "auxiliary": float(amplitude*np.sin(theta)),
+            "value": value, "mean": mean, "terms": terms,
+            "sum": mean+sum(v for _, v in terms), "raw": float(spectrum["signal"][sample])}
+
+
 def resample_path(points, count=512):
     z = np.asarray(points, dtype=complex)
     if z.ndim != 1 or not 3 <= len(z) <= 20000 or not np.all(np.isfinite(z)):

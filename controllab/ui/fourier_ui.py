@@ -64,7 +64,7 @@ class FourierLab(ttk.Frame):
         self._build_analysis()
         self.principle = FourierPrinciple(self.panes["principle"], colors, font,
             lambda: self.load_analysis("recording"), self.known_frequency_example,
-            self.apply_component_selection, self.pause_principle)
+            self.apply_component_selection, self.pause_principle, seek=self.seek_principle)
         self.principle.pack(fill="both", expand=True)
         transport = ttk.Frame(self)
         transport.pack(side="bottom", fill="x", pady=(6, 0), before=self.tabs)
@@ -261,6 +261,11 @@ class FourierLab(ttk.Frame):
     def pause_principle(self):
         self.pause()
         self.phase = 0
+
+    def seek_principle(self, progress):
+        self.pause()
+        self.phase = max(0., min(1., float(progress)))
+        self.principle.set_progress(self.phase)
 
     def known_frequency_example(self):
         self.components = [Component(0, .2), Component(2, 1, -90), Component(7, .35, 30)]

@@ -7,15 +7,16 @@ from tkinter import ttk
 
 import numpy as np
 
-from controllab.core.fourier_lab import frequency_probe, reconstruct_selected
+from controllab.core.fourier_lab import frequency_probe, projection_frame, reconstruct_selected
 from controllab.ui.plot_widget import Plot
 
 
 class FourierPrinciple(ttk.Frame):
-    def __init__(self, parent, colors, font, read_current, known_example, apply_selection, pause):
+    def __init__(self, parent, colors, font, read_current, known_example, apply_selection, pause, seek=None):
         super().__init__(parent)
         self.colors, self.font = colors, font
         self.apply_selection, self.pause = apply_selection, pause
+        self.seek = seek
         self.spectrum = self.probe = None
         self.selected = set()
         self.progress = 0.0
@@ -23,31 +24,45 @@ class FourierPrinciple(ttk.Frame):
         self.dead = False
         self.index = 0
         self.regions = {}
+        self.view = tk.StringVar(value="映射投影")
+        self.reference = tk.BooleanVar(value=False)
+        self.time_value = tk.DoubleVar(value=0.)
+        self.time_note = tk.StringVar(value="拖动时间，观察端点怎样投影成波形点")
+        self.mapping_state = None
         self.frequency = tk.StringVar(value="0")
         self.remove_mean = tk.BooleanVar(value=False)
         self.caption = tk.StringVar(value="读取一段记录，再试着对准它的频率。")
         first = ttk.Frame(self)
         first.pack(fill="x", pady=(5, 3))
-        ttk.Button(first, text="读取当前记录", command=read_current).pack(side="left")
-        ttk.Button(first, text="先看 2 Hz + 7 Hz 对照", command=known_example).pack(side="left", padx=6)
-        ttk.Label(first, text="先对准主频，再偏开一格；小窗口可滚动图区。").pack(side="left", padx=5)
-        controls = ttk.Frame(self)
-        controls.pack(fill="x", pady=3)
-        ttk.Label(controls, text="探测频率 / Hz").pack(side="left", padx=(0, 6))
-        self.frequency_box = ttk.Spinbox(controls, textvariable=self.frequency, from_=0, to=1e6,
-                                         increment=.5, width=9, command=self.probe_entered)
+        ttk.Button(first, text="读取当前记录", width=12, command=read_current).pack(side="left")
+        ttk.Button(first, text="2 Hz + 7 Hz 对照", width=16, command=known_example).pack(side="left", padx=5)
+        ttk.Combobox(first, textvariable=self.view, values=("映射投影", "分解全貌"),
+                     state="readonly", width=10).pack(side="left", padx=(0, 7))
+        self.view.trace_add("write", lambda *_: self.view_changed())
+        ttk.Label(first, text="探测 Hz").pack(side="left", padx=(0, 4))
+        self.frequency_box = ttk.Spinbox(first, textvariable=self.frequency, from_=0, to=1e6,
+                                         increment=.5, width=8, command=self.probe_entered)
         self.frequency_box.pack(side="left")
         self.frequency_box.bind("<Return>", lambda event: self.probe_entered())
-        ttk.Button(controls, text="探测", width=5, command=self.probe_entered).pack(side="left", padx=4)
-        ttk.Button(controls, text="对准主频", width=8, command=self.strongest).pack(side="left", padx=3)
-        ttk.Button(controls, text="偏开一格", width=8, command=self.offset).pack(side="left", padx=3)
-        ttk.Checkbutton(controls, text="先减均值，只看波动", variable=self.remove_mean,
-                        command=self.mean_changed).pack(side="left", padx=8)
+        ttk.Button(first, text="探测", width=4, command=self.probe_entered).pack(side="left", padx=3)
+        ttk.Button(first, text="对准主频", width=8, command=self.strongest).pack(side="left", padx=3)
+        ttk.Button(first, text="偏开一格", width=8, command=self.offset).pack(side="left", padx=3)
         reconstruction = ttk.Frame(self)
         reconstruction.pack(fill="x", pady=3)
-        for title, callback in (("加入这个频率 ↓", self.add), ("移除这个频率", self.remove),
+        ttk.Checkbutton(reconstruction, text="先减均值", variable=self.remove_mean,
+                        command=self.mean_changed).pack(side="left", padx=(0, 6))
+        for title, callback in (("加入当前频率", self.add), ("移除当前频率", self.remove),
                                 ("清空重建", self.clear_selection), ("把自选结果送到分解页 →", self.send)):
             ttk.Button(reconstruction, text=title, command=callback).pack(side="left", padx=(0, 5))
+        ttk.Checkbutton(reconstruction, text="完整参考", variable=self.reference,
+                        command=self.schedule).pack(side="left", padx=5)
+        timeline = ttk.Frame(self)
+        timeline.pack(fill="x", pady=(2, 3))
+        ttk.Button(timeline, text="‹ 采样", width=7, command=lambda: self.step_sample(-1)).pack(side="left")
+        ttk.Button(timeline, text="采样 ›", width=7, command=lambda: self.step_sample(1)).pack(side="left", padx=3)
+        ttk.Button(timeline, text="约 1/4 圈", width=10, command=self.quarter_turn).pack(side="left", padx=(0, 6))
+        ttk.Scale(timeline, variable=self.time_value, from_=0., to=1., command=self.time_changed).pack(side="left", fill="x", expand=True)
+        ttk.Label(timeline, textvariable=self.time_note, width=26).pack(side="left", padx=6)
         ttk.Label(self, textvariable=self.caption, wraplength=900, foreground=colors["blue"]).pack(fill="x", pady=(2, 4))
         self.viewport = ttk.Frame(self)
         self.viewport.pack(fill="both", expand=True)
@@ -56,18 +71,79 @@ class FourierPrinciple(ttk.Frame):
         self.scrollbar = ttk.Scrollbar(self.viewport, orient="vertical", command=self.canvas.yview)
         self.canvas.configure(yscrollcommand=self.scrollbar.set)
         self.canvas.bind("<MouseWheel>", self.wheel)
+        self.canvas.bind("<ButtonPress-1>", self.drag_mapping)
+        self.canvas.bind("<B1-Motion>", self.drag_mapping)
         self.canvas.bind("<Configure>", self.schedule)
         self.bind("<Destroy>", self._destroyed, add="+")
+
+    def view_changed(self):
+        self.seek_to(self.progress)
+        self.schedule()
+
+    def seek_to(self, progress):
+        if self.seek is not None:
+            self.seek(max(0., min(1., float(progress))))
+        else:
+            self.pause()
+            self.set_progress(max(0., min(1., float(progress))))
+
+    def time_changed(self, value):
+        if abs(float(value)-self.progress) > 1e-10:
+            self.seek_to(float(value))
+
+    def step_sample(self, direction):
+        if self.spectrum is None:
+            return
+        n = len(self.spectrum["signal"])
+        current = min(n-1, int(self.progress*n))
+        target = max(0, min(n-1, current+direction))
+        self.seek_to(1. if target == n-1 else (target+.25)/n)
+
+    def quarter_turn(self):
+        if self.probe is None:
+            return
+        if self.index == 0:
+            self.seek_to(self.progress)
+            self.caption.set("0 Hz 是均值，角度不随时间改变；可拖动时间确认输出保持恒定。")
+            return
+        n = len(self.spectrum["signal"])
+        current = min(n-1, int(self.progress*n))
+        advance = max(1, int(round(n/(4*self.index))))
+        target = (current+advance) % n
+        self.seek_to(1. if target == n-1 else (target+.25)/n)
+        self.caption.set(f"按采样前进 {advance} 点，实际转角 {360*self.index*advance/n:.5g}°；取最近可用采样，未新增测量点。")
+
+    def drag_mapping(self, event):
+        if self.probe is None or self.view.get() != "映射投影" or "mapping_wave" not in self.regions:
+            return
+        x, y = self.canvas.canvasx(event.x), self.canvas.canvasy(event.y)
+        left, top, right, bottom, _, _ = self.regions["mapping_wave"]
+        n = len(self.spectrum["signal"])
+        if left <= x <= right and top <= y <= bottom:
+            self.seek_to((x-left)/(right-left))
+            return
+        cx, cy, radius = self.regions["mapping_rotor"]
+        if self.index and radius > 1 and abs(x-cx) <= radius+18 and abs(y-cy) <= radius+18:
+            angle = math.atan2(x-cx, cy-y)
+            period = n/self.index
+            candidate = ((angle-self.probe["phase"]) % (2*np.pi))/(2*np.pi)*period
+            current = min(n-1, int(self.progress*n))
+            candidate += round((current-candidate)/period)*period
+            target = max(0, min(n-1, int(round(candidate))))
+            self.seek_to(1. if target == n-1 else (target+.25)/n)
 
     def set_spectrum(self, spectrum):
         self.pause()
         self.spectrum = spectrum
         self.selected.clear()
         self.progress = 0
+        self.mapping_state = None
+        self.time_value.set(0.)
         self.canvas.yview_moveto(0)
         self.remove_mean.set(False)
         if spectrum is None:
             self.probe = None
+            self.time_note.set("尚无可用记录")
             self.caption.set("当前记录不能分解，请回实际数据页检查时间戳。")
             self.schedule()
             return
@@ -110,6 +186,7 @@ class FourierPrinciple(ttk.Frame):
         self.probe = frequency_probe(self.spectrum, index, self.remove_mean.get())
         self.progress = 0
         self.rebuild()
+        self.set_progress(0.)
 
     def mean_changed(self):
         if self.spectrum is not None:
@@ -168,7 +245,8 @@ class FourierPrinciple(ttk.Frame):
             self.pending = self.after_idle(self.draw)
 
     def wheel(self, event):
-        if self.canvas.winfo_height() < 360:
+        minimum = 520 if self.view.get() == "映射投影" else 360
+        if self.canvas.winfo_height() < minimum:
             self.canvas.yview_scroll(-int(event.delta/120), "units")
             return "break"
 
@@ -217,16 +295,21 @@ class FourierPrinciple(ttk.Frame):
         w, h = c.winfo_width(), c.winfo_height()
         if w < 50 or h < 50:
             return
-        if h < 360 and not self.scrollbar.winfo_manager():
+        minimum = 520 if self.view.get() == "映射投影" else 360
+        if h < minimum and not self.scrollbar.winfo_manager():
             self.scrollbar.pack(side="right", fill="y", before=self.canvas)
             self.schedule()
-        elif h >= 360 and self.scrollbar.winfo_manager():
+        elif h >= minimum and self.scrollbar.winfo_manager():
             self.scrollbar.pack_forget()
             self.schedule()
-        h = max(360, h)
+        h = max(minimum, h)
         c.configure(scrollregion=(0, 0, w, h))
+        self.regions = {}
         if self.probe is None:
             self._text(20, 20, "先读取记录；时间不规则时请回实际数据页检查。")
+            return
+        if self.view.get() == "映射投影":
+            self.draw_mapping(w, h)
             return
         gap = 8
         cw, ch = (w-gap)/2, (h-gap)/2
@@ -279,14 +362,139 @@ class FourierPrinciple(ttk.Frame):
             [("blue", self.reconstructed, False), ("orange", self.display_signal, True)], value_range)
         self.set_progress(self.progress)
 
+    def _cached_trace(self, values, region):
+        left, top, right, bottom, lo, hi = region
+        n = len(values)
+        pairs = np.asarray(Plot.sampled(list(range(n)), list(values)))
+        return (pairs[:, 0], left+pairs[:, 0]/(n-1)*(right-left),
+                bottom-(pairs[:, 1]-lo)/(hi-lo)*(bottom-top))
+
+    def draw_mapping(self, w, h):
+        c, p, s = self.canvas, self.probe, self.spectrum
+        top = 120.
+        bottom = min(350., max(200., c.winfo_height()-20.))
+        h = max(float(c.winfo_height()), 420., bottom+165.)
+        c.configure(scrollregion=(0, 0, w, h))
+        c.create_rectangle(1, 1, w-1, h-1, fill=self.colors["card"], outline=self.colors["line"])
+        coeff = p["coefficient"]
+        weak = p["amplitude"] <= max(float(np.max(abs(p["signal"]))) * 1e-12, 1e-300)
+        boundary = self.index == len(s["coeff"])-1 and len(s["signal"]) % 2 == 0
+        phase_note = "φ无意义（幅值近0）" if weak else f"φ={math.degrees(p['phase']):.4g}°" + ("（仅采样分量）" if boundary else "")
+        self._text(12, 9, f"① 整段 {len(s['signal'])} 点求平均 C={coeff.real:.4g}{coeff.imag:+.4g}i → A={p['factor']}×|C|={p['amplitude']:.5g}，{phase_note}")
+        self._text(12, 77, "② 拖动圆端点 / 右侧波形 / 时间滑块：E → 投影 Q → 同高度的波形点 P", font=(self.font, 10, "bold"))
+        extent = max(float(np.max(abs(p["signal"]))), p["amplitude"], 1e-12)
+        lo, hi = -extent*1.2, extent*1.2
+        unit = (bottom-top)/(hi-lo)
+        cx, cy = w*.15, (top+bottom)/2
+        ref_radius = extent*unit
+        radius = p["amplitude"]*unit
+        axis_x = cx+ref_radius+24
+        left, right = max(axis_x+55, w*.34), w-30
+        region = (left, top, right, bottom, lo, hi)
+        self.regions["mapping_wave"] = region
+        self.regions["mapping_rotor"] = (cx, cy, radius)
+        self.regions["mapping_axis"] = (axis_x, unit)
+        if radius > .5:
+            c.create_oval(cx-radius, cy-radius, cx+radius, cy+radius,
+                          outline=self.colors["purple"], width=2)
+        c.create_line(cx-ref_radius-8, cy, cx+ref_radius+8, cy, fill=self.colors["line"])
+        c.create_line(cx, top, cx, bottom, fill=self.colors["line"])
+        c.create_line(axis_x, top, axis_x, bottom, fill=self.colors["orange"], width=2)
+        self._text(cx-ref_radius, top-18, f"半径 A={p['amplitude']:.5g}；从上方顺时针计角")
+        self._text(axis_x-12, bottom+5, "y 轴")
+        self._text(cx-ref_radius, bottom+5, "辅助横坐标 = A·sin θ")
+        c.create_line(left, top, left, bottom, fill=self.colors["line"])
+        c.create_line(left, cy, right, cy, fill=self.colors["line"])
+        self._text(left+3, top-18, "这一条分量由投影逐点画出；横轴是时间")
+        self._text(left, bottom+4, "0 s")
+        c.create_text(right, bottom+4, text=f"{(len(s['signal'])-1)/s['sample_rate']:.5g} s", anchor="ne", fill=self.colors["ink"], font=(self.font, 9))
+        self.mapping_trace = self._cached_trace(p["wave"], region)
+        if self.reference.get():
+            self._line(self.mapping_trace[1], self.mapping_trace[2], "raw", dash=(3, 4))
+        mini_top, mini_bottom = bottom+78., bottom+139.
+        combined_extent = max(float(np.max(abs(self.display_signal))), float(np.max(abs(self.reconstructed))), 1e-12)*1.2
+        self.regions["mapping_sum"] = (left, mini_top, right, mini_bottom, -combined_extent, combined_extent)
+        self.sum_trace = self._cached_trace(self.reconstructed, self.regions["mapping_sum"])
+        raw_trace = self._cached_trace(self.display_signal, self.regions["mapping_sum"])
+        self._line(raw_trace[1], raw_trace[2], "orange", width=1, dash=(3, 4))
+        self._text(12, mini_top+6, "③ 已加入分量的投影相加", font=(self.font, 10, "bold"))
+        reference_note = "去均值输入" if self.remove_mean.get() else "原始对照"
+        self._text(12, mini_top+26, "蓝线：累计输出；橙虚线："+reference_note)
+        self.set_progress(self.progress)
+
+    def _draw_partial(self, cached, i, endpoint, color):
+        indices, xs, ys = cached
+        keep = indices <= i
+        self._line(np.r_[xs[keep], endpoint[0]], np.r_[ys[keep], endpoint[1]], color, width=3, tag=("moving", "mapping_trace_"+color))
+
+    def draw_mapping_motion(self, i, frame):
+        c, p, s = self.canvas, self.probe, self.spectrum
+        c.delete("moving")
+        left, top, right, bottom, lo, hi = self.regions["mapping_wave"]
+        cx, cy, radius = self.regions["mapping_rotor"]
+        axis_x, unit = self.regions["mapping_axis"]
+        theta = float(p["angle"][i])
+        value = float(p["wave"][i])
+        ex, ey = cx+radius*math.sin(theta), cy-radius*math.cos(theta)
+        px = left+i/(len(s["signal"])-1)*(right-left)
+        py = bottom-(value-lo)/(hi-lo)*(bottom-top)
+        self._draw_partial(self.mapping_trace, i, (px, py), "purple")
+        c.create_polygon(cx, cy, cx, ey, ex, ey, fill=self.colors["field"], outline="", tags="moving")
+        c.create_line(cx, cy, cx, ey, fill=self.colors["orange"], width=3, tags="moving")
+        c.create_line(cx, ey, ex, ey, fill=self.colors["green"], width=2, dash=(4, 3), tags="moving")
+        c.create_line(cx, cy, ex, ey, fill=self.colors["purple"], width=3, arrow="last", tags=("moving", "mapping_vector"))
+        c.create_line(ex, ey, axis_x, ey, fill=self.colors["green"], width=2, dash=(5, 3), arrow="last", tags=("moving", "mapping_project"))
+        c.create_line(axis_x, ey, px, py, fill=self.colors["orange"], width=2, dash=(5, 3), arrow="last", tags=("moving", "mapping_link"))
+        c.create_line(axis_x, cy, axis_x, ey, fill=self.colors["orange"], width=5, tags="moving")
+        c.create_line(px, top, px, bottom, fill=self.colors["line"], dash=(3, 3), tags="moving")
+        for x, y, color, label, dy in ((ex, ey, "purple", "E：圆端点", -20), (axis_x, ey, "orange", f"Q：{value:.4g}", 8),
+                                       (px, py, "purple", "P(t,y)", -20)):
+            c.create_oval(x-5, y-5, x+5, y+5, fill=self.colors[color], outline=self.colors["ink"], tags="moving")
+            c.create_text(min(right-60, x+7), y+dy, text=label, anchor="nw", fill=self.colors[color], font=(self.font, 9, "bold"), tags="moving")
+        if radius > 3:
+            arc = min(radius*.42, 24)
+            degrees = math.degrees(theta) % 360
+            c.create_arc(cx-arc, cy-arc, cx+arc, cy+arc, start=90, extent=-degrees,
+                         style="arc", outline=self.colors["orange"], width=2, tags="moving")
+            c.create_text(cx+arc+5, cy-arc-4, text="θ", anchor="sw", fill=self.colors["orange"], font=(self.font, 10), tags="moving")
+        t = frame["t"]
+        c.create_text(12, 31, anchor="nw", text=f"t={t:.6g} s → θ=2π×{frame['frequency']:.6g}×{t:.6g} + ({frame['phase']:.6g}) = {theta:.6g} rad",
+                      fill=self.colors["ink"], font=(self.font, 10), tags="moving")
+        c.create_text(12, 53, anchor="nw", text=f"投影 y=A·cos θ={frame['amplitude']:.6g}×cos({theta:.6g})={value:.6g} → P=({t:.6g} s, {value:.6g})",
+                      fill=self.colors["purple"], font=(self.font, 10, "bold"), tags="moving")
+        terms = frame["terms"]
+        pieces = [f"均值 {frame['mean']:.5g}"]
+        pieces += [f"({s['frequency'][k]:.4g} Hz：{v:+.5g})" for k, v in terms[:4]]
+        if len(terms) > 4:
+            pieces.append(f"其余 {len(terms)-4} 项：{sum(v for _,v in terms[4:]):+.5g}")
+        text = " + ".join(pieces)+f" = 累计输出 {self.reconstructed[i]:.6g}；原始测量 {frame['raw']:.6g}"
+        if self.index and self.index not in self.selected:
+            text += "（当前观察分量尚未加入）"
+        c.create_text(12, self.regions["mapping_sum"][1]-40, text=text, anchor="nw", fill=self.colors["blue"], font=(self.font, 9), width=c.winfo_width()-24, tags="moving")
+        sl, st, sr, sb, slo, shi = self.regions["mapping_sum"]
+        sy = sb-(self.reconstructed[i]-slo)/(shi-slo)*(sb-st)
+        self._draw_partial(self.sum_trace, i, (px, sy), "blue")
+        c.create_oval(px-4, sy-4, px+4, sy+4, fill=self.colors["blue"], outline=self.colors["ink"], tags="moving")
+
     def set_progress(self, progress):
-        self.progress = float(progress)
-        if self.dead or self.probe is None or "raw" not in self.regions:
+        self.progress = max(0., min(1., float(progress)))
+        if self.dead or self.probe is None:
+            return
+        n = len(self.spectrum["signal"])
+        i = min(n-1, max(0, int(self.progress*n)))
+        self.mapping_state = projection_frame(self.spectrum, self.index, i, self.selected, self.remove_mean.get())
+        self.time_value.set(self.progress)
+        self.time_note.set(f"采样 {i+1}/{n} · t={self.mapping_state['t']:.5g} s")
+        if self.pending is not None:
+            return
+        if self.view.get() == "映射投影":
+            if "mapping_wave" in self.regions:
+                self.draw_mapping_motion(i, self.mapping_state)
+            return
+        if "raw" not in self.regions:
             return
         c = self.canvas
         c.delete("moving")
-        n = len(self.spectrum["signal"])
-        i = min(n-1, max(0, int(progress*n)))
         p = self.probe
         component_dot = None
         for key, value in (("raw", p["signal"][i]), ("component", p["wave"][i]), ("sum", self.reconstructed[i])):
