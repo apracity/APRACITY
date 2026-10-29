@@ -667,7 +667,7 @@ class FourierLab(ttk.Frame):
             self.message_label.configure(wraplength=360)
         self.message.set({"synthesis": "选择分量后修改；左侧设置可滚动。切到旋转向量可播放观察输出。",
                           "path": "调整圆数并更新，再播放或单步观察；也可在画布手绘。",
-                          "principle": "对准时有稳定的同向贡献，平均位置偏离中心；偏开时方向更易抵消。取出的分量相加后可重建信号。",
+                          "principle": "① 选频率 → ② 输入乘参考波并求平均 → ③ 逐项叠加还原。拖动时间线，核对同一个采样点。",
                           "analysis": "载入信号，改变保留频率数；点击频率表可查看单个分量。"}[mode])
 
     def toggle_play(self):

@@ -122,6 +122,42 @@ def reconstruct_selected(spectrum, indices, keep_mean=True):
     return np.fft.irfft(coeff*len(spectrum["signal"]), n=len(spectrum["signal"])), mask
 
 
+def ranked_reconstruction(spectrum, count, keep_mean=True):
+    """Add the strongest orthogonal real-DFT components, measured by energy.
+
+    ``explained_energy`` is the fraction of the record's *varying* (non-DC)
+    mean-square energy retained. Removing the mean is an explicit change of
+    origin, so both the residual and its RMS then use the centered record.
+    This is a decomposition of one finite record, not a claim of denoising or
+    a model of an underlying continuous physical signal.
+    """
+    n = len(spectrum["signal"])
+    coeff = spectrum["coeff"]
+    last = len(coeff)-1
+    if (isinstance(count, (bool, np.bool_)) or not isinstance(count, (int, np.integer))
+            or not 0 <= count <= last):
+        raise ValueError("叠加分量数须为当前记录允许范围内的整数。")
+    energy = 2*np.abs(coeff)**2
+    energy[0] /= 2
+    if n % 2 == 0:
+        energy[-1] /= 2
+    order = np.argsort(-energy[1:], kind="stable")+1
+    indices = order[:int(count)].copy()
+    reconstructed, mask = reconstruct_selected(spectrum, indices, keep_mean)
+    target = spectrum["signal"].copy()
+    if not keep_mean:
+        target -= coeff[0].real
+    residual = target-reconstructed
+    ac_energy = float(np.sum(energy[1:]))
+    captured_energy = ac_energy if int(count) == last else float(np.sum(energy[indices]))
+    # A constant has no varying part left to explain, including count == 0.
+    fraction = min(1., max(0., captured_energy/ac_energy)) if ac_energy > 0 else 1.
+    return {"order": order, "indices": indices, "energy": energy, "mask": mask,
+            "reconstructed": reconstructed, "residual": residual,
+            "rms": float(np.sqrt(np.mean(residual**2))), "explained_energy": fraction,
+            "ac_energy": ac_energy, "captured_energy": captured_energy}
+
+
 def frequency_probe(spectrum, index, remove_mean=False):
     """Show the DFT inner product as winding samples, then reconstruct one bin.
 
@@ -139,19 +175,34 @@ def frequency_probe(spectrum, index, remove_mean=False):
         values -= spectrum["coeff"][0].real
         if index == 0:
             coefficient = 0j
-    wound = values*np.exp(-1j*angle)
+    factor = 1 if index == 0 or (n % 2 == 0 and index == n//2) else 2
+    reference_cos, reference_sin = np.cos(angle), np.sin(angle)
+    if factor == 1:
+        # At DC / even Nyquist the sine samples are identically zero. Their
+        # continuous-time phase cannot be recovered from this sampled record.
+        reference_cos = np.ones(n) if index == 0 else np.where(np.arange(n) % 2, -1., 1.)
+        reference_sin = np.zeros(n)
+    product_cos, product_sin = values*reference_cos, values*reference_sin
+    # Use these same products for the winding and its running mean. Otherwise
+    # exp(-i*pi*n) roundoff could show a nonzero sine mean beside a zero sine
+    # reference at Nyquist, contradicting the displayed sample multiplication.
+    wound = product_cos-1j*product_sin
     prefix_mean = np.cumsum(wound)/np.arange(1, n+1)
     # Use the exact same final coefficient as the FFT (including constant-data
     # roundoff handling). Intermediate means still represent the partial record.
     prefix_mean[-1] = coefficient
-    factor = 1 if index == 0 or (n % 2 == 0 and index == n//2) else 2
     amplitude = factor*abs(coefficient)
     phase = float(np.angle(coefficient))
     wave = amplitude*np.cos(angle+phase)
     return {"index": int(index), "frequency": float(spectrum["frequency"][index]),
             "signal": values, "wound": wound, "prefix_mean": prefix_mean,
             "coefficient": coefficient, "amplitude": float(amplitude), "phase": phase,
-            "factor": factor, "wave": wave, "angle": angle+phase}
+            "factor": factor, "wave": wave, "angle": angle+phase,
+            "reference_cos": reference_cos, "reference_sin": reference_sin,
+            "product_cos": product_cos, "product_sin": product_sin,
+            "prefix_cos": prefix_mean.real.copy(), "prefix_sin": -prefix_mean.imag.copy(),
+            "cosine_weight": float(factor*coefficient.real),
+            "sine_weight": float(-factor*coefficient.imag)}
 
 
 def projection_frame(spectrum, index, sample, selected=(), remove_mean=False):

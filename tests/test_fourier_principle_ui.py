@@ -100,6 +100,7 @@ class FourierPrincipleUITests(unittest.TestCase):
 
     def test_adding_known_components_progressively_recovers_signal_and_removing_restores_error(self):
         self.known_example()
+        self.p.clear_selection()  # Explicitly replay the addition from its DC-only baseline.
         initial_error = self.p.rms
         self.p.choose(4)  # 200 points at 100 Hz: each bin is .5 Hz.
         self.p.add()
@@ -123,6 +124,7 @@ class FourierPrincipleUITests(unittest.TestCase):
 
     def test_self_selected_reconstruction_can_be_sent_to_analysis_and_signal_processing(self):
         self.known_example()
+        self.p.clear_selection()
         for index in (4, 14):
             self.p.choose(index)
             self.p.add()
@@ -145,6 +147,7 @@ class FourierPrincipleUITests(unittest.TestCase):
 
     def test_replacing_with_recording_clears_example_choices_and_preserves_source_identity(self):
         self.known_example()
+        self.p.clear_selection()
         self.p.choose(4)
         self.p.add()
         t = np.arange(600)/50
@@ -154,7 +157,7 @@ class FourierPrincipleUITests(unittest.TestCase):
         self.assertEqual(self.ui.source_kind, "recording")
         self.assertIn("用户记录：运动片段", self.ui.source_banner.get())
         self.assertNotIn("波形叠加", self.ui.source_banner.get())
-        self.assertEqual(self.p.selected, set())
+        self.assertEqual(self.p.selected, {36})
         self.assertIs(self.p.spectrum, self.ui.spectrum)
         self.assertEqual(len(self.p.spectrum["signal"]), 600)
         self.assertAlmostEqual(self.p.probe["frequency"], 3)
@@ -163,6 +166,7 @@ class FourierPrincipleUITests(unittest.TestCase):
 
     def test_live_recording_notice_does_not_mix_frequency_grids_until_explicit_read(self):
         self.known_example()
+        self.p.clear_selection()
         self.p.choose(4)
         self.p.add()
         previous = self.p.spectrum
@@ -172,7 +176,7 @@ class FourierPrincipleUITests(unittest.TestCase):
         self.assertEqual(self.p.selected, {4})
         self.assertIn("有新采集数据", self.ui.source_banner.get())
         self.ui.load_analysis("recording")
-        self.assertEqual(self.p.selected, set())
+        self.assertEqual(self.p.selected, {28})
         self.assertEqual(len(self.p.spectrum["signal"]), 350)
         self.assertAlmostEqual(self.p.probe["frequency"], 4)
         self.assertIn("新接收片段", self.ui.source_banner.get())

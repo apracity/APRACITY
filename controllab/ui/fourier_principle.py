@@ -7,7 +7,8 @@ from tkinter import ttk
 
 import numpy as np
 
-from controllab.core.fourier_lab import frequency_probe, projection_frame, reconstruct_selected
+from controllab.core.fourier_lab import frequency_probe, projection_frame, ranked_reconstruction, reconstruct_selected
+from controllab.ui.fourier_decomposition import draw_decomposition, draw_decomposition_cursor
 from controllab.ui.plot_widget import Plot
 
 
@@ -24,7 +25,11 @@ class FourierPrinciple(ttk.Frame):
         self.dead = False
         self.index = 0
         self.regions = {}
-        self.view = tk.StringVar(value="映射投影")
+        self.view = tk.StringVar(value="逐项分解")
+        self.stage = tk.IntVar(value=1)
+        self.count = tk.StringVar(value="0")
+        self.ranked_order = np.array([], dtype=int)
+        self.energy = np.array([])
         self.reference = tk.BooleanVar(value=False)
         self.time_value = tk.DoubleVar(value=0.)
         self.time_note = tk.StringVar(value="拖动时间，观察端点怎样投影成波形点")
@@ -32,36 +37,58 @@ class FourierPrinciple(ttk.Frame):
         self.frequency = tk.StringVar(value="0")
         self.remove_mean = tk.BooleanVar(value=False)
         self.caption = tk.StringVar(value="读取一段记录，再试着对准它的频率。")
+        ttk.Style(self).configure("Fourier.TButton", padding=(7, 4))
         first = ttk.Frame(self)
         first.pack(fill="x", pady=(5, 3))
-        ttk.Button(first, text="读取当前记录", width=12, command=read_current).pack(side="left")
-        ttk.Button(first, text="2 Hz + 7 Hz 对照", width=16, command=known_example).pack(side="left", padx=5)
-        ttk.Combobox(first, textvariable=self.view, values=("映射投影", "分解全貌"),
+        self.button(first, text="读取当前记录", width=12, command=read_current).pack(side="left", padx=(0, 5))
+        ttk.Combobox(first, textvariable=self.view, values=("逐项分解", "映射投影", "分解全貌"),
                      state="readonly", width=10).pack(side="left", padx=(0, 7))
         self.view.trace_add("write", lambda *_: self.view_changed())
-        ttk.Label(first, text="探测 Hz").pack(side="left", padx=(0, 4))
-        self.frequency_box = ttk.Spinbox(first, textvariable=self.frequency, from_=0, to=1e6,
+        self.steps = ttk.Frame(first)
+        self.steps.pack(side="left", fill="x", expand=True)
+        for number, title in ((1, "① 原始与频谱"), (2, "② 提取分量"), (3, "③ 叠加还原")):
+            ttk.Radiobutton(self.steps, text=title, variable=self.stage, value=number,
+                            command=self.stage_changed, style="Toolbutton").pack(side="left", padx=(0, 6))
+        self.button(self.steps, text="下一步 →", command=self.next_stage).pack(side="right")
+        self.actions = ttk.Frame(self)
+        self.actions.pack(fill="x", pady=2)
+        ttk.Checkbutton(self.actions, text="先减均值", variable=self.remove_mean,
+                        command=self.mean_changed).pack(side="right", padx=4)
+        self.probe_controls = ttk.Frame(self.actions)
+        ttk.Label(self.probe_controls, text="探测 Hz").pack(side="left", padx=(0, 4))
+        self.frequency_box = ttk.Spinbox(self.probe_controls, textvariable=self.frequency, from_=0, to=1e6,
                                          increment=.5, width=8, command=self.probe_entered)
         self.frequency_box.pack(side="left")
         self.frequency_box.bind("<Return>", lambda event: self.probe_entered())
-        ttk.Button(first, text="探测", width=4, command=self.probe_entered).pack(side="left", padx=3)
-        ttk.Button(first, text="对准主频", width=8, command=self.strongest).pack(side="left", padx=3)
-        ttk.Button(first, text="偏开一格", width=8, command=self.offset).pack(side="left", padx=3)
-        reconstruction = ttk.Frame(self)
-        reconstruction.pack(fill="x", pady=3)
-        ttk.Checkbutton(reconstruction, text="先减均值", variable=self.remove_mean,
-                        command=self.mean_changed).pack(side="left", padx=(0, 6))
-        for title, callback in (("加入当前频率", self.add), ("移除当前频率", self.remove),
-                                ("清空重建", self.clear_selection), ("把自选结果送到分解页 →", self.send)):
-            ttk.Button(reconstruction, text=title, command=callback).pack(side="left", padx=(0, 5))
-        ttk.Checkbutton(reconstruction, text="完整参考", variable=self.reference,
-                        command=self.schedule).pack(side="left", padx=5)
+        self.button(self.probe_controls, text="探测", command=self.probe_entered).pack(side="left", padx=3)
+        self.button(self.probe_controls, text="对准主频", command=self.strongest).pack(side="left", padx=3)
+        self.button(self.probe_controls, text="偏开一格", command=self.offset).pack(side="left", padx=3)
+        self.button(self.probe_controls, text="加入此项", command=self.add).pack(side="left", padx=3)
+        self.button(self.probe_controls, text="移除此项", command=self.remove).pack(side="left", padx=3)
+        self.full_reference = ttk.Checkbutton(self.probe_controls, text="完整参考", variable=self.reference,
+                                              command=self.schedule)
+        self.full_reference.pack(side="left", padx=3)
+        self.example_controls = ttk.Frame(self.actions)
+        self.button(self.example_controls, text="2 Hz + 7 Hz 对照", command=known_example).pack(side="left", padx=(0, 6))
+        ttk.Label(self.example_controls, text="点击图中频率项，查看它如何从当前记录提取出来").pack(side="left")
+        self.count_bar = ttk.Frame(self.actions)
+        ttk.Label(self.count_bar, text="按能量由大到小叠加").pack(side="left", padx=(0, 6))
+        self.button(self.count_bar, text="− 一项", command=self.previous_component).pack(side="left")
+        self.count_box = ttk.Spinbox(self.count_bar, textvariable=self.count, from_=0, to=1,
+                                    increment=1, width=7, command=self.apply_count)
+        self.count_box.pack(side="left", padx=4)
+        self.count_box.bind("<Return>", lambda event: self.apply_count())
+        self.button(self.count_bar, text="+ 下一项", command=self.next_component).pack(side="left")
+        self.button(self.count_bar, text="全部还原", command=self.keep_everything).pack(side="left", padx=5)
+        self.button(self.count_bar, text="从0项开始", command=self.clear_selection).pack(side="left", padx=3)
+        self.button(self.count_bar, text="送到实际数据 →", command=self.send).pack(side="left", padx=3)
         timeline = ttk.Frame(self)
         timeline.pack(fill="x", pady=(2, 3))
-        ttk.Button(timeline, text="‹ 采样", width=7, command=lambda: self.step_sample(-1)).pack(side="left")
-        ttk.Button(timeline, text="采样 ›", width=7, command=lambda: self.step_sample(1)).pack(side="left", padx=3)
-        ttk.Button(timeline, text="约 1/4 圈", width=10, command=self.quarter_turn).pack(side="left", padx=(0, 6))
-        ttk.Scale(timeline, variable=self.time_value, from_=0., to=1., command=self.time_changed).pack(side="left", fill="x", expand=True)
+        self.button(timeline, text="‹ 采样", width=7, command=lambda: self.step_sample(-1)).pack(side="left")
+        self.button(timeline, text="采样 ›", width=7, command=lambda: self.step_sample(1)).pack(side="left", padx=3)
+        self.quarter_button = self.button(timeline, text="约 1/4 圈", width=10, command=self.quarter_turn)
+        self.time_scale = ttk.Scale(timeline, variable=self.time_value, from_=0., to=1., command=self.time_changed)
+        self.time_scale.pack(side="left", fill="x", expand=True)
         ttk.Label(timeline, textvariable=self.time_note, width=26).pack(side="left", padx=6)
         ttk.Label(self, textvariable=self.caption, wraplength=900, foreground=colors["blue"]).pack(fill="x", pady=(2, 4))
         self.viewport = ttk.Frame(self)
@@ -75,10 +102,44 @@ class FourierPrinciple(ttk.Frame):
         self.canvas.bind("<B1-Motion>", self.drag_mapping)
         self.canvas.bind("<Configure>", self.schedule)
         self.bind("<Destroy>", self._destroyed, add="+")
+        self.update_controls()
+
+    def button(self, parent, **kwargs):
+        return ttk.Button(parent, style="Fourier.TButton", **kwargs)
+
+    def update_controls(self):
+        guided = self.view.get() == "逐项分解"
+        for widget in (self.probe_controls, self.count_bar, self.example_controls):
+            widget.pack_forget()
+        if guided:
+            self.steps.pack(side="left", fill="x", expand=True)
+            active = {1: self.example_controls, 2: self.probe_controls, 3: self.count_bar}[self.stage.get()]
+            self.quarter_button.pack_forget()
+            self.full_reference.pack_forget()
+        else:
+            self.steps.pack_forget()
+            active = self.probe_controls
+            self.quarter_button.pack(side="left", padx=3, before=self.time_scale)
+            self.full_reference.pack(side="left", padx=3)
+        active.pack(side="left", fill="x", expand=True)
+
+    def stage_changed(self):
+        self.update_controls()
+        self.update_caption()
+        self.schedule()
+        self.seek_to(self.progress)
+        self.canvas.yview_moveto(0)
+
+    def next_stage(self):
+        self.stage.set(self.stage.get() % 3+1)
+        self.stage_changed()
 
     def view_changed(self):
-        self.seek_to(self.progress)
+        self.update_controls()
+        self.update_caption()
         self.schedule()
+        self.seek_to(self.progress)
+        self.canvas.yview_moveto(0)
 
     def seek_to(self, progress):
         if self.seek is not None:
@@ -114,6 +175,9 @@ class FourierPrinciple(ttk.Frame):
         self.caption.set(f"按采样前进 {advance} 点，实际转角 {360*self.index*advance/n:.5g}°；取最近可用采样，未新增测量点。")
 
     def drag_mapping(self, event):
+        if self.view.get() == "逐项分解":
+            self.drag_decomposition(event)
+            return
         if self.probe is None or self.view.get() != "映射投影" or "mapping_wave" not in self.regions:
             return
         x, y = self.canvas.canvasx(event.x), self.canvas.canvasy(event.y)
@@ -132,10 +196,29 @@ class FourierPrinciple(ttk.Frame):
             target = max(0, min(n-1, int(round(candidate))))
             self.seek_to(1. if target == n-1 else (target+.25)/n)
 
+    def drag_decomposition(self, event):
+        if self.spectrum is None:
+            return
+        x, y = self.canvas.canvasx(event.x), self.canvas.canvasy(event.y)
+        for k, left, top, right, bottom in self.regions.get("frequency_hits", []):
+            if left <= x <= right and top <= y <= bottom:
+                self.choose(k)
+                self.stage.set(2)
+                self.stage_changed()
+                return
+        for key in self.regions.get("cursor_graphs", []):
+            left, top, right, bottom, *_ = self.regions[key]
+            if left <= x <= right and top <= y <= bottom:
+                self.seek_to((x-left)/(right-left))
+                return
+
     def set_spectrum(self, spectrum):
         self.pause()
         self.spectrum = spectrum
         self.selected.clear()
+        self.ranked_order = np.array([], dtype=int)
+        self.energy = np.array([])
+        self.count.set("0")
         self.progress = 0
         self.mapping_state = None
         self.time_value.set(0.)
@@ -148,13 +231,19 @@ class FourierPrinciple(ttk.Frame):
             self.schedule()
             return
         self.frequency_box.configure(to=spectrum["frequency"][-1], increment=spectrum["resolution"])
+        ranked = ranked_reconstruction(spectrum, 0)
+        self.ranked_order, self.energy = ranked["order"], ranked["energy"]
+        threshold = max(float(np.max(abs(spectrum["signal"]))) * 1e-12, 1e-300)
+        significant = [int(k) for k in self.ranked_order if spectrum["amplitude"][k] > threshold]
+        self.selected.update(significant[:3])
+        self.count_box.configure(to=len(self.ranked_order))
         self.strongest()
 
     def strongest(self):
         if self.spectrum is None:
             return
         s = self.spectrum
-        peak = int(s["order"][0])
+        peak = int(self.ranked_order[0])
         # Do not manufacture a motion frequency from insignificant numerical bins.
         if s["amplitude"][peak] <= max(float(np.max(abs(s["signal"]))) * 1e-12, 1e-300):
             peak = 0
@@ -199,9 +288,7 @@ class FourierPrinciple(ttk.Frame):
             self.remove_mean.set(False)
             self.choose(0)
             return
-        if len(self.selected) >= 32 and self.index not in self.selected:
-            self.caption.set("原理联动最多自选 32 项；完整频段处理可回实际数据页。")
-            return
+        self.seek_to(self.progress)
         self.selected.add(self.index)
         self.rebuild()
 
@@ -210,13 +297,49 @@ class FourierPrinciple(ttk.Frame):
             self.remove_mean.set(True)
             self.mean_changed()
             return
+        self.seek_to(self.progress)
         self.selected.discard(self.index)
         self.rebuild()
 
     def clear_selection(self):
+        self.seek_to(self.progress)
         self.selected.clear()
         if self.spectrum is not None:
             self.rebuild()
+
+    def apply_count(self):
+        if self.spectrum is None:
+            return False
+        try:
+            number = int(self.count.get())
+            if not 0 <= number <= len(self.ranked_order):
+                raise ValueError
+        except (ValueError, tk.TclError):
+            self.count.set(str(len(self.selected)))
+            self.caption.set(f"未修改：分量数须为 0～{len(self.ranked_order)} 的整数。")
+            return False
+        progress = self.progress
+        indices = self.ranked_order[:number]
+        self.selected = set(map(int, indices))
+        # The newly included component becomes the one inspected in step 2.
+        if number:
+            self.choose(int(indices[-1]))
+        else:
+            self.rebuild()
+        self.seek_to(progress)
+        return True
+
+    def next_component(self):
+        self.count.set(str(min(len(self.ranked_order), len(self.selected)+1)))
+        return self.apply_count()
+
+    def previous_component(self):
+        self.count.set(str(max(0, len(self.selected)-1)))
+        return self.apply_count()
+
+    def keep_everything(self):
+        self.count.set(str(len(self.ranked_order)))
+        return self.apply_count()
 
     def rebuild(self):
         if self.probe is None:
@@ -224,17 +347,32 @@ class FourierPrinciple(ttk.Frame):
         s, p = self.spectrum, self.probe
         self.reconstructed, self.mask = reconstruct_selected(s, sorted(self.selected), not self.remove_mean.get())
         self.display_signal = p["signal"]
+        self.residual = self.display_signal-self.reconstructed
         self.rms = float(np.sqrt(np.mean((self.reconstructed-self.display_signal)**2)))
-        items = ", ".join(f"{s['frequency'][k]:.4g}" for k in sorted(self.selected)[:6])
-        if len(self.selected) > 6:
-            items += f"…共 {len(self.selected)} 项"
-        items = items+" Hz" if items else "尚未加入"
+        self.count.set(str(len(self.selected)))
+        ac_energy = float(np.sum(self.energy[1:]))
+        captured = float(np.sum(self.energy[list(self.selected)])) if self.selected else 0.
+        self.explained_energy = min(1., max(0., captured/ac_energy)) if ac_energy > 0 else 1.
+        self.selection_order = [int(k) for k in self.ranked_order if k in self.selected]
+        # Cache the previous sum once; animation never loops over all bins.
+        self.previous_sum = self.reconstructed.copy()
+        self.change_wave = p["wave"] if self.index in self.selected and self.index else np.zeros_like(self.reconstructed)
+        self.previous_sum -= self.change_wave
+        self.update_caption()
+        self.schedule()
+
+    def update_caption(self):
+        if self.probe is None:
+            return
+        s, p = self.spectrum, self.probe
         dc = "均值已去除" if self.remove_mean.get() else "均值保留"
-        reference = "去均值输入" if self.remove_mean.get() else "原始输入"
-        self.caption.set(f"探测 {p['frequency']:.5g} Hz（格点间隔 {s['resolution']:.4g} Hz） · 已加入：{items} · {dc} · RMS（对{reference}）{self.rms:.5g}")
+        self.caption.set(f"已叠加 {len(self.selected)}/{len(self.ranked_order)} 项 · 残差 RMS {self.rms:.5g} · 波动能量 {self.explained_energy:.1%} · {dc} · 观察 {p['frequency']:.5g} Hz（间隔 {s['resolution']:.4g} Hz）")
+        if self.view.get() == "逐项分解" and self.stage.get() == 2:
+            self.caption.set(f"整段平均 cos 路 {p['coefficient'].real:.5g} / sin 路 {-p['coefficient'].imag:.5g} → 权重 a={p['cosine_weight']:.5g}，b={p['sine_weight']:.5g} → 本项幅值 {p['amplitude']:.5g}（{p['frequency']:.5g} Hz）")
+        if not self.selected:
+            self.caption.set(f"当前只保留{'0' if self.remove_mean.get() else '均值'}，所以重建为直线。到第③步点“+ 下一项”开始叠加；RMS {self.rms:.5g}。")
         if np.all(s["signal"] == s["signal"][0]):
             self.caption.set("这段记录的数字完全相同，只有 0 Hz 均值。可先点“两频率对照”看有变化的信号如何分解。")
-        self.schedule()
 
     def send(self):
         if self.spectrum is not None:
@@ -245,7 +383,7 @@ class FourierPrinciple(ttk.Frame):
             self.pending = self.after_idle(self.draw)
 
     def wheel(self, event):
-        minimum = 520 if self.view.get() == "映射投影" else 360
+        minimum = self.minimum_height()
         if self.canvas.winfo_height() < minimum:
             self.canvas.yview_scroll(-int(event.delta/120), "units")
             return "break"
@@ -254,6 +392,11 @@ class FourierPrinciple(ttk.Frame):
         font = kwargs.pop("font", (self.font, 9))
         self.canvas.create_text(x, y, text=text, fill=self.colors["ink"], anchor="nw",
                                 font=font, **kwargs)
+
+    def minimum_height(self):
+        if self.view.get() == "逐项分解":
+            return {1: 440, 2: 650, 3: 540}[self.stage.get()]
+        return 580 if self.view.get() == "映射投影" else 360
 
     def _line(self, x, y, color, width=1.5, dash=None, tag=None):
         if len(x) < 2:
@@ -295,7 +438,7 @@ class FourierPrinciple(ttk.Frame):
         w, h = c.winfo_width(), c.winfo_height()
         if w < 50 or h < 50:
             return
-        minimum = 520 if self.view.get() == "映射投影" else 360
+        minimum = self.minimum_height()
         if h < minimum and not self.scrollbar.winfo_manager():
             self.scrollbar.pack(side="right", fill="y", before=self.canvas)
             self.schedule()
@@ -307,6 +450,10 @@ class FourierPrinciple(ttk.Frame):
         self.regions = {}
         if self.probe is None:
             self._text(20, 20, "先读取记录；时间不规则时请回实际数据页检查。")
+            return
+        if self.view.get() == "逐项分解":
+            draw_decomposition(self, w, h)
+            self.set_progress(self.progress)
             return
         if self.view.get() == "映射投影":
             self.draw_mapping(w, h)
@@ -344,14 +491,16 @@ class FourierPrinciple(ttk.Frame):
         weak = p["amplitude"] <= max(float(np.max(abs(p["signal"]))) * 1e-12, 1e-300)
         boundary = self.index == len(s["coeff"])-1 and len(s["signal"]) % 2 == 0
         phase_text = "相位无可靠意义" if weak else "边界相位不唯一" if boundary else f"相位 {math.degrees(p['phase']):.4g}°"
-        self._text(10, y0+29, f"幅值 {p['amplitude']:.5g}（平均距离×{p['factor']}）· {phase_text}")
+        self._text(10, y0+29, f"幅值 {p['amplitude']:.5g}（平均距离×{p['factor']}）· {phase_text} · 单频量程")
         rotor_width = min(cw*.38, max(70, ch-42))
         graph_height = max(12, min(ch-72, rotor_width-16))
         graph_top = y0+54+(ch-72-graph_height)/2
+        component_extent = p["amplitude"]*1.2 if not weak else extent*1.2
+        component_range = (-component_extent, component_extent)
         self.regions["component"] = self._plot((rotor_width+8, graph_top, cw-15, graph_top+graph_height),
-                                               [("purple", p["wave"], False)], value_range)
+                                               [("purple", p["wave"], False)], component_range)
         rcx, rcy = rotor_width/2, graph_top+graph_height/2
-        actual_radius = graph_height/(value_range[1]-value_range[0])*p["amplitude"]
+        actual_radius = graph_height/(2*component_extent)*p["amplitude"]
         self.regions["rotor"] = (rcx, rcy, actual_radius)
         if actual_radius > .5:
             c.create_oval(rcx-actual_radius, rcy-actual_radius, rcx+actual_radius, rcy+actual_radius, outline=self.colors["purple"])
@@ -372,8 +521,8 @@ class FourierPrinciple(ttk.Frame):
     def draw_mapping(self, w, h):
         c, p, s = self.canvas, self.probe, self.spectrum
         top = 120.
-        bottom = min(350., max(200., c.winfo_height()-20.))
-        h = max(float(c.winfo_height()), 420., bottom+165.)
+        bottom = min(380., max(310., h*.53))
+        h = max(float(h), bottom+260.)
         c.configure(scrollregion=(0, 0, w, h))
         c.create_rectangle(1, 1, w-1, h-1, fill=self.colors["card"], outline=self.colors["line"])
         coeff = p["coefficient"]
@@ -382,10 +531,12 @@ class FourierPrinciple(ttk.Frame):
         phase_note = "φ无意义（幅值近0）" if weak else f"φ={math.degrees(p['phase']):.4g}°" + ("（仅采样分量）" if boundary else "")
         self._text(12, 9, f"① 整段 {len(s['signal'])} 点求平均 C={coeff.real:.4g}{coeff.imag:+.4g}i → A={p['factor']}×|C|={p['amplitude']:.5g}，{phase_note}")
         self._text(12, 77, "② 拖动圆端点 / 右侧波形 / 时间滑块：E → 投影 Q → 同高度的波形点 P", font=(self.font, 10, "bold"))
-        extent = max(float(np.max(abs(p["signal"]))), p["amplitude"], 1e-12)
+        # A component has its own units-per-pixel. Never shrink its circle by
+        # the unrelated peak value of the full raw record.
+        extent = p["amplitude"] if not weak else max(float(np.max(abs(p["signal"]))), 1e-12)
         lo, hi = -extent*1.2, extent*1.2
         unit = (bottom-top)/(hi-lo)
-        cx, cy = w*.15, (top+bottom)/2
+        cx, cy = max(100., w*.15), (top+bottom)/2
         ref_radius = extent*unit
         radius = p["amplitude"]*unit
         axis_x = cx+ref_radius+24
@@ -411,7 +562,7 @@ class FourierPrinciple(ttk.Frame):
         self.mapping_trace = self._cached_trace(p["wave"], region)
         if self.reference.get():
             self._line(self.mapping_trace[1], self.mapping_trace[2], "raw", dash=(3, 4))
-        mini_top, mini_bottom = bottom+78., bottom+139.
+        mini_top, mini_bottom = bottom+78., h-28.
         combined_extent = max(float(np.max(abs(self.display_signal))), float(np.max(abs(self.reconstructed))), 1e-12)*1.2
         self.regions["mapping_sum"] = (left, mini_top, right, mini_bottom, -combined_extent, combined_extent)
         self.sum_trace = self._cached_trace(self.reconstructed, self.regions["mapping_sum"])
@@ -465,8 +616,8 @@ class FourierPrinciple(ttk.Frame):
         terms = frame["terms"]
         pieces = [f"均值 {frame['mean']:.5g}"]
         pieces += [f"({s['frequency'][k]:.4g} Hz：{v:+.5g})" for k, v in terms[:4]]
-        if len(terms) > 4:
-            pieces.append(f"其余 {len(terms)-4} 项：{sum(v for _,v in terms[4:]):+.5g}")
+        if frame["other_count"]:
+            pieces.append(f"其余 {frame['other_count']} 项：{frame['other_sum']:+.5g}")
         text = " + ".join(pieces)+f" = 累计输出 {self.reconstructed[i]:.6g}；原始测量 {frame['raw']:.6g}"
         if self.index and self.index not in self.selected:
             text += "（当前观察分量尚未加入）"
@@ -482,10 +633,18 @@ class FourierPrinciple(ttk.Frame):
             return
         n = len(self.spectrum["signal"])
         i = min(n-1, max(0, int(self.progress*n)))
-        self.mapping_state = projection_frame(self.spectrum, self.index, i, self.selected, self.remove_mean.get())
+        # Full-record reconstruction is cached by rebuild(). Even with 75,000
+        # selected bins, one animation tick calculates at most four terms.
+        self.mapping_state = projection_frame(self.spectrum, self.index, i, self.selection_order[:4], self.remove_mean.get())
+        self.mapping_state["other_count"] = max(0, len(self.selected)-4)
+        self.mapping_state["other_sum"] = float(self.reconstructed[i]-self.mapping_state["sum"]) if len(self.selected) > 4 else 0.
+        self.mapping_state["sum"] = float(self.reconstructed[i])
         self.time_value.set(self.progress)
         self.time_note.set(f"采样 {i+1}/{n} · t={self.mapping_state['t']:.5g} s")
         if self.pending is not None:
+            return
+        if self.view.get() == "逐项分解":
+            draw_decomposition_cursor(self, i)
             return
         if self.view.get() == "映射投影":
             if "mapping_wave" in self.regions:

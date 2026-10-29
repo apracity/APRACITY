@@ -16,6 +16,7 @@ class FourierProjectionUITests(unittest.TestCase):
 
     def test_canvas_links_are_horizontal_and_trace_stops_at_the_mapped_sample(self):
         self.known_example()
+        self.p.view.set("映射投影")
         self.root.geometry("1180x760")
         self.root.deiconify()
         self.root.update()
@@ -38,14 +39,14 @@ class FourierProjectionUITests(unittest.TestCase):
                 self.assertAlmostEqual(trace[-2], link[2], places=9)
                 self.assertAlmostEqual(trace[-1], link[3], places=9)
 
-    def test_default_mapping_view_updates_numeric_frame_without_visible_geometry(self):
+    def test_default_guided_view_updates_numeric_frame_without_visible_geometry(self):
         self.known_example()
-        self.assertEqual(self.p.view.get(), "映射投影")
+        self.assertEqual(self.p.view.get(), "逐项分解")
         previous_note = self.p.time_note.get()
         self.p.regions.clear()
         self.p.set_progress(.125)
         frame = self.p.mapping_state
-        expected = projection_frame(self.ui.spectrum, self.p.index, 25)
+        expected = projection_frame(self.ui.spectrum, self.p.index, 25, selected=self.p.selected)
         self.assertEqual(frame["sample"], 25)
         for key in ("t", "theta", "value", "auxiliary", "mean", "sum", "raw"):
             with self.subTest(value=key):
@@ -111,6 +112,7 @@ class FourierProjectionUITests(unittest.TestCase):
 
     def test_switching_views_preserves_time_and_selected_reconstruction(self):
         self.known_example()
+        self.p.clear_selection()
         self.p.choose(4)
         self.p.add()
         self.p.seek_to(.4)
@@ -144,6 +146,7 @@ class FourierProjectionUITests(unittest.TestCase):
 
     def test_mapping_sum_uses_selected_terms_instead_of_current_unselected_probe(self):
         self.known_example()
+        self.p.clear_selection()
         self.p.choose(4)
         self.p.add()
         self.p.choose(14)
