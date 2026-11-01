@@ -45,6 +45,7 @@ FIELD_LABELS = {
     "horizon": "预测步数 N", "smoothness": "Δu 平滑权重",
     "observer": "速度估计", "observer_pole_factor": "观测器极点倍数",
     "observer_q": "观测器 Q", "observer_r": "观测器 R",
+    "measurement_tf": "完整测量低通时间常数 / s", "measurement_quantum": "测量量化步长",
 }
 
 FREQ_LABELS = {
@@ -56,6 +57,8 @@ FREQ_LABELS = {
     "gain_crossover_hz": "增益交越 / Hz", "phase_crossover_hz": "相位交越 / Hz",
     "closed_loop_stable": "名义闭环稳定", "pole_status": "极点检查",
     "loop_label": "回路定义", "dc_tracking_gain": "直流跟踪增益",
+    "measurement_tf": "完整测量低通时间常数 / s", "measurement_quantum": "测量量化步长",
+    "measurement_phase_at_crossover_deg": "交越处测量低通相移 / °",
 }
 
 HEALTH_LABELS = {

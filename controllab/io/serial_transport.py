@@ -13,6 +13,8 @@ import threading
 import time
 from typing import Callable
 
+from controllab.core.channel_calibration import IMU_CHANNELS
+
 UINT32_MAX = 0xFFFFFFFF
 _HALF32 = 0x80000000
 _UINT = re.compile(r"[0-9]+\Z")
@@ -28,6 +30,7 @@ class Frame:
     r: float
     seq_from_device: bool = True
     crc_verified: bool = True
+    channels: dict[str, float] | None = None
 
     @property
     def t_seconds(self) -> float:
@@ -73,6 +76,19 @@ def encode_frame(seq: int, t_ms: int, u: float, y: float, r: float) -> bytes:
     return payload + f"*{crc16_ccitt_false(payload):04X}\n".encode("ascii")
 
 
+def encode_imu_frame(seq: int, t_ms: int, ax: float, ay: float, az: float,
+                     gx: float, gy: float, gz: float) -> bytes:
+    """CL2: acceleration in m/s² and angular rate in rad/s, not ADC counts."""
+    for value in (seq, t_ms):
+        if isinstance(value, bool) or not isinstance(value, int) or not 0 <= value <= UINT32_MAX:
+            raise ValueError("seq、t_ms 必须为 uint32 整数")
+    values = [float(value) for value in (ax, ay, az, gx, gy, gz)]
+    if not all(math.isfinite(value) for value in values):
+        raise ValueError("六轴数据必须为有限数")
+    payload = (f"CL2,{seq},{t_ms},"+",".join(format(value, ".17g") for value in values)).encode("ascii")
+    return payload+f"*{crc16_ccitt_false(payload):04X}\n".encode("ascii")
+
+
 class ProtocolParser:
     """Incremental line parser. Reset by creating a new parser per acquisition.
 
@@ -81,8 +97,8 @@ class ProtocolParser:
     Sequence gaps count missing sequence values, not malformed lines.
     """
     def __init__(self, mode: str = "cl1", max_line: int = 4096):
-        if mode not in ("cl1", "csv"):
-            raise ValueError("mode 必须为 cl1 或 csv")
+        if mode not in ("cl1", "cl2", "csv"):
+            raise ValueError("mode 必须为 cl1、cl2 或 csv")
         if not isinstance(max_line, int) or max_line < 32:
             raise ValueError("max_line 必须至少为 32")
         self.mode = mode
@@ -140,26 +156,33 @@ class ProtocolParser:
     def _line(self, line: bytes) -> Frame | None:
         try:
             text = line.decode("ascii")
-            if self.mode == "cl1":
+            channels = None
+            if self.mode in ("cl1", "cl2"):
                 parts = text.split("*")
                 if len(parts) != 2 or not re.fullmatch(r"[0-9A-Fa-f]{4}", parts[1]):
-                    raise ValueError("CL1 格式应为 CL1,seq,t_ms,u,y,r*XXXX")
+                    raise ValueError("校验帧应为所选协议的字段后接 *XXXX")
                 payload, checksum = parts
                 if crc16_ccitt_false(payload.encode("ascii")) != int(checksum, 16):
                     self._reject("crc_errors", "CRC 校验失败，整帧已丢弃")
                     return None
                 fields = payload.split(",")
-                if len(fields) != 6 or fields[0] != "CL1":
-                    raise ValueError("CL1 帧必须包含且仅包含六个字段")
+                expected_count = 6 if self.mode == "cl1" else 9
+                if len(fields) != expected_count or fields[0] != self.mode.upper():
+                    raise ValueError(f"{self.mode.upper()} 帧字段或协议标记不符；请核对接收模式")
                 seq, raw_time = _uint32(fields[1]), _uint32(fields[2])
-                u, y, r = map(_finite, fields[3:])
+                if self.mode == "cl2":
+                    channels = dict(zip(IMU_CHANNELS, map(_finite, fields[3:])))
+                    u, y, r = 0., channels["gz"], 0.
+                else:
+                    u, y, r = map(_finite, fields[3:])
             else:
                 fields = text.split(",")
                 header = tuple(fields)
-                valid_headers = (("seq", "t_ms", "u", "y", "r"), ("t_ms", "u", "y", "r"))
+                imu_header = ("seq", "t_ms", *IMU_CHANNELS)
+                valid_headers = (("seq", "t_ms", "u", "y", "r"), ("t_ms", "u", "y", "r"), imu_header)
                 if self._header is None:
                     if header not in valid_headers:
-                        raise ValueError("CSV 首行须为 seq,t_ms,u,y,r 或 t_ms,u,y,r")
+                        raise ValueError("CSV 首行须为 seq,t_ms,u,y,r、t_ms,u,y,r 或 seq,t_ms,ax,ay,az,gx,gy,gz")
                     self._header = header
                     return None
                 if header in valid_headers:
@@ -168,19 +191,23 @@ class ProtocolParser:
                     raise ValueError("CSV 列数与表头不符")
                 if self._header[0] == "seq":
                     seq, raw_time = _uint32(fields[0]), _uint32(fields[1])
-                    u, y, r = map(_finite, fields[2:])
+                    if self._header == imu_header:
+                        channels = dict(zip(IMU_CHANNELS, map(_finite, fields[2:])))
+                        u, y, r = 0., channels["gz"], 0.
+                    else:
+                        u, y, r = map(_finite, fields[2:])
                 else:
                     seq = 0 if self._last_seq is None else (self._last_seq + 1) & UINT32_MAX
                     raw_time = _uint32(fields[0])
                     u, y, r = map(_finite, fields[1:])
-            sequence_from_device = self.mode == "cl1" or (self._header is not None and self._header[0] == "seq")
-            return self._accept(seq, raw_time, u, y, r, sequence_from_device, self.mode == "cl1")
+            sequence_from_device = self.mode in ("cl1", "cl2") or (self._header is not None and self._header[0] == "seq")
+            return self._accept(seq, raw_time, u, y, r, sequence_from_device, self.mode in ("cl1", "cl2"), channels)
         except (ValueError, UnicodeError) as exc:
             self._reject("malformed", str(exc))
             return None
 
     def _accept(self, seq: int, raw_time: int, u: float, y: float, r: float, seq_from_device: bool = True,
-                crc_verified: bool = True) -> Frame | None:
+                crc_verified: bool = True, channels: dict[str, float] | None = None) -> Frame | None:
         seq_step = 1
         if self._last_seq is not None:
             seq_step = (seq - self._last_seq) & UINT32_MAX
@@ -200,7 +227,7 @@ class ProtocolParser:
         self.stats["sequence_gaps"] += seq_step - 1
         self.stats["accepted"] += 1
         self._last_seq, self._last_raw_time, self._unwrapped_time = seq, raw_time, unwrapped
-        return Frame(seq, unwrapped, u, y, r, seq_from_device=seq_from_device, crc_verified=crc_verified)
+        return Frame(seq, unwrapped, u, y, r, seq_from_device=seq_from_device, crc_verified=crc_verified, channels=channels)
 
 
 def list_ports() -> list[dict]:

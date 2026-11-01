@@ -70,3 +70,56 @@ int clab_send_frame(clab_write_fn writer, void *user, uint32_t seq,
     }
     return writer(buffer, length, user) == 0 ? 0 : -2;
 }
+
+size_t clab_format_imu_frame(char *buffer, size_t capacity, uint32_t seq,
+                            uint32_t t_ms, double ax, double ay, double az,
+                            double gx, double gy, double gz)
+{
+    int length, suffix;
+    uint16_t crc;
+    struct lconv *format_locale;
+    if (buffer == NULL || capacity == 0) {
+        return 0;
+    }
+    buffer[0] = '\0';
+    if (!isfinite(ax) || !isfinite(ay) || !isfinite(az) ||
+        !isfinite(gx) || !isfinite(gy) || !isfinite(gz)) {
+        return 0;
+    }
+    format_locale = localeconv();
+    if (format_locale == NULL || strcmp(format_locale->decimal_point, ".") != 0) {
+        return 0;
+    }
+    length = snprintf(buffer, capacity,
+                      "CL2,%" PRIu32 ",%" PRIu32 ",%.17g,%.17g,%.17g,%.17g,%.17g,%.17g",
+                      seq, t_ms, ax, ay, az, gx, gy, gz);
+    if (length < 0 || (size_t)length >= capacity) {
+        buffer[0] = '\0';
+        return 0;
+    }
+    crc = clab_crc16_ccitt_false((const uint8_t *)buffer, (size_t)length);
+    suffix = snprintf(buffer + length, capacity - (size_t)length,
+                      "*%04X\n", (unsigned int)crc);
+    if (suffix != 6 || (size_t)length + (size_t)suffix >= capacity) {
+        buffer[0] = '\0';
+        return 0;
+    }
+    return (size_t)length + (size_t)suffix;
+}
+
+int clab_send_imu_frame(clab_write_fn writer, void *user, uint32_t seq,
+                       uint32_t t_ms, double ax, double ay, double az,
+                       double gx, double gy, double gz)
+{
+    char buffer[256];
+    size_t length;
+    if (writer == NULL) {
+        return -1;
+    }
+    length = clab_format_imu_frame(buffer, sizeof buffer, seq, t_ms,
+                                  ax, ay, az, gx, gy, gz);
+    if (length == 0) {
+        return -1;
+    }
+    return writer(buffer, length, user) == 0 ? 0 : -2;
+}

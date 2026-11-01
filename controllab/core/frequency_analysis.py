@@ -114,17 +114,39 @@ def _pid_response(kp, ki, kd, c, f, reference_weights=False):
     return cy, cr
 
 
+def _measurement_response(c, frequencies):
+    if not c.measurement_tf:
+        return np.ones_like(np.asarray(frequencies), dtype=complex)
+    alpha = c.measurement_tf/(c.measurement_tf+c.dt)
+    q = np.exp(-2j*np.pi*np.asarray(frequencies)*c.dt)
+    return (1-alpha)/(1-alpha*q)
+
+
+def sampled_measurement_response(config, frequencies_hz):
+    """Exact implemented BE lowpass; quantization has no linear transfer.
+
+    Frequencies include DC and Nyquist. The output describes the lowpass
+    stage only; it does not claim a linear model of finite quantizer steps.
+    """
+    c = config.validate()
+    f = np.atleast_1d(np.asarray(frequencies_hz, dtype=float))
+    if not np.all(np.isfinite(f)) or np.any(f < 0) or np.any(f > .5/c.dt):
+        raise ValueError("频率应为 0 至 Nyquist 之间的有限数值。")
+    return _measurement_response(c, f)
+
+
 def _loop_values(c, f):
     py, pv = _plant_response(c, f)
+    measurement = _measurement_response(c, f)
     cy, cr = _pid_response(c.kp, c.ki, c.kd, c, f, reference_weights=True)
     if c.cascade:
         ci, _ = _pid_response(c.inner_kp, c.inner_ki, 0, c, f)
         inner = ci*pv
         outer_plant = ci*py/(1+inner)
-        loop = cy*outer_plant
+        loop = cy*outer_plant*measurement
         closed = cr*outer_plant/(1+loop)
         return loop, 1/(1+loop), closed, inner
-    loop = cy*py
+    loop = cy*py*measurement
     return loop, 1/(1+loop), cr*py/(1+loop), None
 
 
@@ -217,6 +239,23 @@ def _closed_realization(c, state_feedback=None, observer=None):
         ac, bx, br, cs = np.zeros((0, 0)), np.zeros((0, n)), np.zeros(0), np.zeros(0)
         dx = -np.asarray(state_feedback).ravel()
         dr = -dx[0] + (1/c.gain if c.model in ("first", "second") else 0)
+    if c.measurement_tf:
+        # All controller realizations use x[0] as the *measured* output and
+        # any x[1] as ideal velocity. Substitute y_m=beta*y+alpha*h, h+=y_m,
+        # adding the previous filtered sample as one controller-side state.
+        alpha = c.measurement_tf/(c.measurement_tf+c.dt)
+        beta, ns_old = 1-alpha, len(ac)
+        ac_new = np.zeros((ns_old+1, ns_old+1))
+        ac_new[:ns_old, :ns_old] = ac
+        ac_new[:ns_old, -1] = bx[:, 0]*alpha
+        ac_new[-1, -1] = alpha
+        bx_new = np.vstack((bx, np.zeros((1, n))))
+        bx_new[:ns_old, 0] *= beta
+        bx_new[-1, 0] = beta
+        cs = np.r_[cs, dx[0]*alpha]
+        dx = dx.copy()
+        dx[0] *= beta
+        ac, bx, br = ac_new, bx_new, np.r_[br, 0.]
     ns = len(ac)
     total = n+ns+lag
     if total > MAX_POLE_STATES:
@@ -254,9 +293,10 @@ def _resolvent(a, b, z):
 
 def _lqr_tracking_response(c, ctrl, observer, frequencies):
     py, pv = _plant_response(c, frequencies)
+    measurement = _measurement_response(c, frequencies)
     nr = ctrl.k[0, 0]+(1/c.gain if c.model in ('first', 'second') else 0)
     if observer is None or ctrl.n == 1:
-        feedback = ctrl.k[0, 0]*py+(ctrl.k[0, 1]*pv if ctrl.n > 1 else 0)
+        feedback = ctrl.k[0, 0]*measurement*py+(ctrl.k[0, 1]*pv if ctrl.n > 1 else 0)
         return py*nr/(1+feedback)
     z = np.exp(2j*np.pi*np.asarray(frequencies)*c.dt)
     gain = np.asarray(observer.info()['gain'], dtype=float)
@@ -267,7 +307,7 @@ def _lqr_tracking_response(c, ctrl, observer, frequencies):
     # update() returns current posterior, but simulate() uses it next sample.
     fu = (posterior[1] @ from_u)/z
     fy = (posterior[1] @ from_y+gain[1])/z
-    return py*nr/(1+ctrl.k[0, 1]*fu+(ctrl.k[0, 0]+ctrl.k[0, 1]*fy)*py)
+    return py*nr/(1+ctrl.k[0, 1]*fu+(ctrl.k[0, 0]+ctrl.k[0, 1]*fy)*measurement*py)
 
 
 def _grid(c, extra_poles=()):
@@ -506,6 +546,10 @@ def _plant_poly(c, output_index=0):
 def _return_polynomials(c):
     py, dp = _plant_poly(c)
     cy, _, dc = _pid_poly(c.kp, c.ki, c.kd, c)
+    if c.measurement_tf:
+        alpha = c.measurement_tf/(c.measurement_tf+c.dt)
+        cy = np.polymul(cy, [1-alpha, 0.])
+        dc = np.polymul(dc, [1., -alpha])
     if not c.cascade:
         return np.polymul(py, cy), np.polymul(dp, dc)
     pv, _ = _plant_poly(c, 1)
@@ -536,6 +580,8 @@ def _pole_zero_lists(c, cancel_event):
 
 def _basic_stats(c):
     return dict(fs_hz=1/c.dt, nyquist_hz=.5/c.dt, delay_s=c.delay,
+                measurement_tf=c.measurement_tf, measurement_quantum=c.measurement_quantum,
+                measurement_linearization="quantizer_bypassed_nominal" if c.measurement_quantum else "exact_lowpass",
                 gain_crossings=[], phase_crossings=[], phase_margin_deg=None,
                 gain_margin_db=None, gain_crossover_hz=None, phase_crossover_hz=None,
                 phase_margin_status="not_applicable", gain_margin_status="not_applicable",
@@ -590,6 +636,10 @@ def analyze_frequency(config: Config, cancel_event=None) -> FrequencyResult:
     _check(cancel_event)
     stats = _basic_stats(c)
     warnings = ["线性小信号检查不含输出/速度限幅、抗积分饱和切换、噪声或模型误差；裕度不能替代实机验证。"]
+    if c.measurement_tf:
+        warnings.append("已包含完整测量通道的后向欧拉低通 H(z)，不同于 PID 微分滤波；速度反馈仍按当前理想速度/观测器设置。")
+    if c.measurement_quantum:
+        warnings.append("测量量化为非线性：本页按量化器旁路的名义模型计算，不包含量化极限环，不能据此保证量化闭环稳定。")
     if c.controller in ("lqr", "mpc"):
         ctrl = LQRController(c)
         terminal = np.linalg.eigvals(ctrl.a-ctrl.b @ ctrl.k)
@@ -601,6 +651,8 @@ def analyze_frequency(config: Config, cancel_event=None) -> FrequencyResult:
                          nominal_terminal_spectral_radius=float(max(abs(terminal))),
                          terminal_reference_ideal_state_feedback=True)
             warnings.append("所示极点属于无时延终端 LQR 参照，不代表有限预测窗、Δu 代价或受约束 MPC 的实际闭环极点/稳定保证。")
+            if c.measurement_tf:
+                warnings.append("终端 LQR 参照不包含已启用的测量低通状态；请结合包含测量链的时域仿真。")
             if c.observer != 'off':
                 warnings.append("终端 LQR 参照不含已启用观测器的估计反馈，也不包含 Kalman 启动时变增益。")
             return FrequencyResult([], [], [], [], [], _pairs(np.linalg.eigvals(ctrl.a)),
@@ -644,6 +696,8 @@ def analyze_frequency(config: Config, cancel_event=None) -> FrequencyResult:
                        "h⁺=Ev[(I−LC)z+L·y]，h 是上一拍后验速度。极点来自对象、观测器、h 与执行时延的完整增广矩阵。"
                        if observer is not None else
                        "u = N·r − K·x，极点由实际采样对象、执行时延增广与 −K 共同构成。")
+        if c.measurement_tf:
+            explanation += " y 反馈及观测器测量输入先经过 H(z)；增广矩阵另含上一拍测量滤波状态，理想速度反馈仍未滤波。"
         return FrequencyResult(f.tolist(), [], [], [], _db(tracked).tolist(),
                                _pairs(np.linalg.eigvals(ctrl.a)), closed, [], stats, warnings,
                                explanation+" 此结论限于无饱和名义线性实现，未把状态反馈冒充单一输出 PID 回路。",
@@ -736,6 +790,15 @@ def analyze_frequency(config: Config, cancel_event=None) -> FrequencyResult:
         stats["loop_label"] = "测量反馈返回比 Cy·P"
         explanation = ("q=z⁻¹；I=Ki·Ts/(1−q)，Dy=Kd/(Tf+Ts)·(1−q)/(1−αq)，α=Tf/(Tf+Ts)。"
                        "Cy=Kp+I+Dy，Cr=b·Kp+I+c·Dy；L=Cy·P，S=1/(1+L)，T=Cr·P/(1+L)。")
+    if c.measurement_tf:
+        alpha = c.measurement_tf/(c.measurement_tf+c.dt)
+        stats["measurement_filter_alpha"] = alpha
+        if stats.get("gain_crossover_hz") is not None:
+            stats["measurement_phase_at_crossover_deg"] = float(np.rad2deg(np.angle(
+                _measurement_response(c, [stats["gain_crossover_hz"]])[0])))
+        stats["loop_label"] = ("位置外环返回比 Cy·H·Ci·Py/(1+Li)" if c.cascade else "测量反馈返回比 Cy·P·H")
+        explanation += (" 完整测量低通 H(z)=(1−a)/(1−a·z⁻¹)，a=Tm/(Tm+Ts)。"
+                        "上述返回比分母中的外环反馈项须乘 H，参考分子不乘 H；内部极点已包含该状态。")
     explanation += (" P 由精确 ZOH 及小数采样时延分段构成。频率单位 Hz，分析至 Nyquist 边界（包含 z=−1 交越）；"
                     "检查所有已检出的交越，增益裕度选离 0 dB 最近者，相位裕度选最小有符号值；"
                     "无交越并不表示已证明无限安全。−360·f·时延是连续纯时延的相位参照，小数采样/串级的实际影响已含在曲线内。")

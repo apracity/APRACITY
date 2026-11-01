@@ -4,7 +4,7 @@ import csv
 import io
 import math
 import random
-from dataclasses import asdict, dataclass, fields
+from dataclasses import asdict, dataclass, field, fields
 from pathlib import Path
 
 
@@ -56,6 +56,9 @@ class Config:
     observer_pole_factor: float = 3.0
     observer_q: float = 1e-4
     observer_r: float = 1e-2
+    # 完整测量通道，与 PID 微分滤波 tf 分开。0 为严格旁路/关闭。
+    measurement_tf: float = 0.0
+    measurement_quantum: float = 0.0
 
     def validate(self):
         if not isinstance(self.model, str) or not isinstance(self.signal, str) or self.model not in MODELS or self.signal not in SIGNALS:
@@ -77,7 +80,8 @@ class Config:
                   "noise": (0, 100), "delay": (0, 10), "rate_limit": (0.001, 10000),
                   "disturb_at": (0, 120), "qy": (0.001, 10000), "qv": (0, 10000),
                   "effort": (0.0001, 10000), "smoothness": (0, 10000),
-                  "b": (0, 1), "c": (0, 1), "integral_separation": (0, 1e6)}
+                  "b": (0, 1), "c": (0, 1), "integral_separation": (0, 1e6),
+                  "measurement_tf": (0, 10), "measurement_quantum": (0, 10000)}
         for name, (lo, hi) in bounds.items():
             if not lo <= getattr(self, name) <= hi:
                 raise ValueError(f"{name} 应在 {lo:g}～{hi:g} 之间。")
@@ -204,6 +208,26 @@ class Trace:
     rate: list
     label: str = "当前响应"
     controller_info: str = ""
+    raw_measured: list = field(default_factory=list)
+
+
+class MeasurementChain:
+    """Sampled sensor path: noisy sample -> quantization -> causal lowpass.
+
+    The filter starts at zero, just like the plant. Disabled stages are exact
+    pass-throughs. Neither stage filters the simulator's ideal velocity.
+    """
+    def __init__(self, config):
+        from controllab.core.impairments import Quantizer, SensorFilter
+        self.quantizer = Quantizer(config.measurement_quantum) if config.measurement_quantum else None
+        self.filter = SensorFilter(config.measurement_tf, config.dt) if config.measurement_tf else None
+
+    def update(self, value):
+        if self.quantizer is not None:
+            value, _ = self.quantizer.apply(value)
+        if self.filter is not None:
+            value = self.filter.update(value)
+        return value
 
 
 class SimulationCancelled(Exception):
@@ -255,11 +279,16 @@ def simulate(config: Config, cancel_event=None):
                 observer_hint = (f"速度估计：{OBSERVERS[c.observer]}（极点倍数 {c.observer_pole_factor:g}，"
                                  f"Q={c.observer_q:g}，R={c.observer_r:g}）；观测器只使用 y/u，"
                                  "控制器使用上一拍估计，本拍测量在算完 u 后才送入观测器。")
-    trace = Trace([], [], [], [], [], [])
+    trace = Trace([], [], [], [], [], [], raw_measured=[])
     if advanced is not None:
         trace.controller_info = advanced.describe()
     if observer_hint:
         trace.controller_info = (trace.controller_info + "\n" if trace.controller_info else "") + observer_hint
+    measurement = MeasurementChain(c)
+    if c.measurement_tf or c.measurement_quantum:
+        trace.controller_info += ("\n" if trace.controller_info else "") + (
+            f"完整测量链：量化步长 {c.measurement_quantum:g}，低通时间常数 {c.measurement_tf:g} s；"
+            "量化后采用后向欧拉低通，初值为0。理想速度通道保持原设置。")
     rng, y, v, history = random.Random(42), 0.0, 0.0, []
     v_hat = 0.0
     count = math.floor(c.duration / c.dt + 1e-9)
@@ -273,7 +302,8 @@ def simulate(config: Config, cancel_event=None):
             r = c.target if (t * c.frequency) % 1 < 0.5 else -c.target
         else:
             r = c.target * math.sin(2 * math.pi * c.frequency * t)
-        measured = y + rng.gauss(0, c.noise) if c.noise else y
+        raw_measured = y + rng.gauss(0, c.noise) if c.noise else y
+        measured = measurement.update(raw_measured)
         if advanced is not None:
             # 关闭观测器时使用理想速度 v；启用时使用上一拍 update 得到的估计。
             u = advanced.step(r, measured, v_hat if observer is not None else v)
@@ -288,6 +318,7 @@ def simulate(config: Config, cancel_event=None):
                 raise ValueError(f"速度观测器在 {t:g} s 更新失败：{exc}") from exc
         for seq, val in zip((trace.t, trace.r, trace.y, trace.u, trace.measured, trace.rate), (t, r, y, u, measured, v)):
             seq.append(val)
+        trace.raw_measured.append(raw_measured)
         history.append(u)
         if k == count:
             break
@@ -535,6 +566,22 @@ float Control_Update(ControlState *state, float reference, float measured, float
 '''
     source += f"    /* 固定周期 Ts = {c.dt:g} s；增益采用连续时间定义。 */\n"
     source += f"    /* 外环：b={c.b:g}, c={c.c:g}, 积分分离阈值={c.integral_separation:g}。 */\n"
+    if c.measurement_tf or c.measurement_quantum:
+        header = header.replace("PidState outer, inner;", "PidState outer, inner; float measurement;")
+        header = header.replace("* 外环使用生成的 b/c/积分分离参数；内环保持 1-DOF PI。",
+                                "* measured 是未滤波测量；模块先量化再低通，勿在外部重复执行。\n * 外环使用生成的 b/c/积分分离参数；内环保持 1-DOF PI。")
+        source = source.replace("{0.0f, 0.0f, 0.0f, 0}};", "{0.0f, 0.0f, 0.0f, 0}, 0.0f};")
+        source += "    /* 完整测量链，与微分通道 tf 无关；只处理 measured。 */\n"
+        source += ("    if (!isfinite(state->measurement)) { Control_Reset(state); return 0.0f; }\n")
+        if c.measurement_quantum:
+            source += (f"    float scaled = measured / {cf(c.measurement_quantum)};\n"
+                       "    if (!isfinite(scaled)) { Control_Reset(state); return 0.0f; }\n"
+                       f"    measured = {cf(c.measurement_quantum)} * copysignf(floorf(fabsf(scaled) + 0.5f), scaled);\n")
+        if c.measurement_tf:
+            alpha = c.measurement_tf/(c.measurement_tf+c.dt)
+            source += (f"    measured = {cf(alpha)} * state->measurement + {cf(1-alpha)} * measured;\n")
+        source += ("    if (!isfinite(measured)) { Control_Reset(state); return 0.0f; }\n"
+                   "    state->measurement = measured;\n")
     args = ", ".join(cf(x) for x in (c.kp, c.ki, c.kd, c.dt, c.tf, c.rate_limit if c.cascade else c.limit))
     source += (f"    if (!pid_step(&state->outer, reference, measured, {args}, {int(c.antiwindup)}, "
                f"{cf(c.b)}, {cf(c.c)}, {cf(c.integral_separation)}, &u)) {{\n"

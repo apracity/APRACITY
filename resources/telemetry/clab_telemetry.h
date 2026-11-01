@@ -23,6 +23,16 @@ size_t clab_format_frame(char *buffer, size_t capacity, uint32_t seq,
 int clab_send_frame(clab_write_fn writer, void *user, uint32_t seq,
                     uint32_t t_ms, double u, double y, double r);
 
+/* CL2 six-axis physical values: acceleration m/s^2, angular rate rad/s.
+ * Convert raw sensor counts using the configured range before calling.
+ * Returns bytes excluding NUL, or 0 on error. Use a 256-byte buffer. */
+size_t clab_format_imu_frame(char *buffer, size_t capacity, uint32_t seq,
+                            uint32_t t_ms, double ax, double ay, double az,
+                            double gx, double gy, double gz);
+int clab_send_imu_frame(clab_write_fn writer, void *user, uint32_t seq,
+                       uint32_t t_ms, double ax, double ay, double az,
+                       double gx, double gy, double gz);
+
 #ifdef __cplusplus
 }
 #endif

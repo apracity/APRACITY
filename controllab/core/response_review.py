@@ -20,7 +20,7 @@ from numbers import Real
 from statistics import median
 
 from controllab.core.auto_tuning import GOALS, WEIGHTS, recommend_controller
-from controllab.core.control_core import Config, PID, SimulationCancelled, Trace, advance, metrics
+from controllab.core.control_core import Config, MeasurementChain, PID, SimulationCancelled, Trace, advance, metrics
 from controllab.core.model_identification import identify_model
 
 
@@ -166,21 +166,25 @@ def _replay(t, refs, initial_y, initial_rate, c, offset, cancel_event):
             raise ValueError(f"速度观测器配置失败：{exc}") from exc
         observer.reset(y0=y, v0=0.)
     v_hat = 0.
-    out, controls, rates = [], [], []
+    out, controls, rates, measured_values, raw_values = [], [], [], [], []
+    measurement = MeasurementChain(c)
     for k, time in enumerate(times):
         _cancel(cancel_event)
-        command = (controller.step(refs[k]-offset, y, v_hat if observer is not None else rate) if controller is not None
-                   else pid.step(refs[k]-offset, y))
+        measured = measurement.update(y)
+        command = (controller.step(refs[k]-offset, measured, v_hat if observer is not None else rate) if controller is not None
+                   else pid.step(refs[k]-offset, measured))
         if c.cascade and controller is None:
             command = inner.step(command, rate)
         if observer is not None:
             try:
-                _, v_hat = observer.update(command, y)
+                _, v_hat = observer.update(command, measured)
             except ValueError as exc:
                 raise ValueError(f"速度观测器在 {time:g} s 更新失败：{exc}") from exc
         out.append(y+offset)
         controls.append(command)
         rates.append(rate)
+        measured_values.append(measured+offset)
+        raw_values.append(y+offset)
         if k+1 == len(times):
             break
         end, start = times[k+1], time
@@ -197,7 +201,7 @@ def _replay(t, refs, initial_y, initial_rate, c, offset, cancel_event):
                 raise ValueError("模型闭环响应超出计算范围，请检查参数或截取实验区间。")
             start = boundary
             source_idx += 1
-    return Trace(t[:], refs[:], out, controls, out[:], rates, "同参考模型预测")
+    return Trace(t[:], refs[:], out, controls, measured_values, rates, "同参考模型预测", raw_measured=raw_values)
 
 
 def _kind(r):

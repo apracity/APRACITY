@@ -70,7 +70,7 @@ def _times(value, name):
 def _dataset(data):
     if data is None:
         return None
-    _mapping(data, "dataset", ("t", "signal", "truth", "u", "r", "name", "seq", "transport_stats"))
+    _mapping(data, "dataset", ("t", "signal", "truth", "u", "r", "name", "seq", "transport_stats", "channels", "channel_units", "active_channel", "calibration"))
     if "t" not in data or "signal" not in data:
         raise ValueError("实验数据必须同时包含 t 和 signal。")
     times = _times(data["t"], "数据时间")
@@ -83,6 +83,10 @@ def _dataset(data):
         result["seq"] = validate_sequence(data["seq"], len(times))
     if data.get("transport_stats") is not None:
         result["transport_stats"] = validate_transport_stats(data["transport_stats"])
+    from controllab.core.channel_calibration import validate_channel_metadata
+    channels = validate_channel_metadata(*(data.get(key) for key in ("channels", "channel_units", "active_channel", "calibration")), len(times))
+    if channels["channels"] is not None:
+        result.update(channels)
     return result
 
 
@@ -159,7 +163,7 @@ def _baseline(value):
     _mapping(value, "baseline", ("trace", "label"))
     if "trace" not in value:
         raise ValueError("对照曲线缺少 trace。")
-    trace = _mapping(value["trace"], "baseline.trace", ("t", "r", "y", "u", "measured", "rate", "label", "controller_info"))
+    trace = _mapping(value["trace"], "baseline.trace", ("t", "r", "y", "u", "measured", "raw_measured", "rate", "label", "controller_info"))
     if not {"t", "r", "y", "u"} <= trace.keys():
         raise ValueError("对照曲线必须包含 t、r、y、u。")
     times = _times(trace["t"], "对照时间")
@@ -167,6 +171,8 @@ def _baseline(value):
     for key in ("r", "y", "u"):
         result[key] = _samples(trace[key], f"对照 {key}", len(times))
     result["measured"] = _samples(trace.get("measured", result["y"]), "对照测量", len(times))
+    if trace.get("raw_measured") is not None and trace.get("raw_measured") != []:
+        result["raw_measured"] = _samples(trace["raw_measured"], "对照原始测量", len(times))
     result["rate"] = _samples(trace.get("rate", [0]*len(times)), "对照变化率", len(times))
     result["label"] = _text(trace.get("label", "对照曲线"), "对照内部标签")
     result["controller_info"] = _text(trace.get("controller_info", ""), "对照控制器说明", 10000)

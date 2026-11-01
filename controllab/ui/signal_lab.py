@@ -15,6 +15,7 @@ import numpy as np
 from controllab.core.control_core import read_csv
 from controllab.core.data_analysis import ALGORITHMS, DEFAULT_PARAMS, demo_data, process_signal
 from controllab.core.parameter_adjust import adjust_numeric_text, validate_numeric_step
+from controllab.core.channel_calibration import validate_channel_metadata
 
 
 PARAMETERS = {
@@ -52,6 +53,8 @@ class SignalLab(ttk.Frame):
         self.dataset = self.result = None
         self.pending = None
         self.fourier_lab = None
+        self.spectral_lab = None
+        self.active_channel = tk.StringVar(value="")
         self._fourier_publishing = False
         self.last_fourier_processing = None
         self._scroll_class = scroll_class
@@ -68,6 +71,14 @@ class SignalLab(ttk.Frame):
         exploration = ttk.Frame(self)
         exploration.pack(fill="x", pady=(0, 6))
         ttk.Button(exploration, text="傅里叶实验：叠加 · 旋转圆 · 分解重建", command=self.open_fourier).pack(side="left")
+        ttk.Button(exploration, text="频谱与噪声：窗 · Welch · 时频", command=self.open_spectral).pack(side="left", padx=5)
+        self.channel_bar = ttk.Frame(self)
+        ttk.Label(self.channel_bar, text="当前分析通道").pack(side="left")
+        self.channel_box = ttk.Combobox(self.channel_bar, textvariable=self.active_channel, state="readonly", width=8)
+        self.channel_box.pack(side="left", padx=5)
+        self.channel_box.bind("<<ComboboxSelected>>", lambda event: self.select_channel())
+        self.channel_note = ttk.Label(self.channel_bar, text="切换轴将从保留的原始六轴记录重新分析。")
+        self.channel_note.pack(side="left", padx=5)
         toolbar = ttk.Frame(self)
         toolbar.pack(fill="x", pady=(0, 12))
         ttk.Button(toolbar, text="导入数据", style="Accent.TButton", command=self.import_data).pack(side="left")
@@ -137,6 +148,8 @@ class SignalLab(ttk.Frame):
         self.load_demo()
 
     def open_fourier(self):
+        if self.spectral_lab is not None:
+            self.spectral_lab.place_forget()
         if self.fourier_lab is None:
             from controllab.ui.fourier_ui import FourierLab
             self.fourier_lab = FourierLab(self, self.plot_class, self._scroll_class, self.colors, self.font,
@@ -145,10 +158,32 @@ class SignalLab(ttk.Frame):
                                          send_result=self.receive_fourier_result)
             from controllab.ui.navigation_focus import register_embedded_overlay
             register_embedded_overlay(self, self.fourier_lab)
+        from controllab.ui.navigation_focus import register_embedded_overlay
+        register_embedded_overlay(self, self.fourier_lab)
         self.fourier_lab.place(x=0, y=0, relwidth=1, relheight=1)
         self.fourier_lab.tkraise()
         self.fourier_lab.set_active(True)
         self.fourier_lab.tabs.focus_set()
+
+    def open_spectral(self):
+        if self.spectral_lab is None:
+            from controllab.ui.spectral_lab import SpectralLab
+            self.spectral_lab = SpectralLab(self, self.plot_class, self.colors, self.font,
+                                             lambda: self.dataset, self.close_spectral)
+            from controllab.ui.navigation_focus import register_embedded_overlay
+            register_embedded_overlay(self, self.spectral_lab)
+        if self.fourier_lab is not None:
+            self.fourier_lab.set_active(False)
+            self.fourier_lab.place_forget()
+        from controllab.ui.navigation_focus import register_embedded_overlay
+        register_embedded_overlay(self, self.spectral_lab)
+        self.spectral_lab.place(x=0, y=0, relwidth=1, relheight=1)
+        self.spectral_lab.tkraise()
+        self.spectral_lab.refresh()
+
+    def close_spectral(self):
+        if self.spectral_lab is not None:
+            self.spectral_lab.place_forget()
 
     def receive_fourier_synthetic(self, t, y):
         self._fourier_publishing = True
@@ -163,7 +198,8 @@ class SignalLab(ttk.Frame):
             self.algorithm.set(ALGORITHMS["raw"])
             self.set_data(data["t"], data["signal"], truth=data.get("truth"), name=data["name"],
                           u=data.get("u"), r=data.get("r"), seq=data.get("seq"),
-                          transport_stats=data.get("transport_stats"))
+                          transport_stats=data.get("transport_stats"),
+                          **{key: data.get(key) for key in ("channels", "channel_units", "active_channel", "calibration")})
             self.last_fourier_processing = copy.deepcopy(data.get("fourier_processing"))
         finally:
             self._fourier_publishing = False
@@ -185,7 +221,8 @@ class SignalLab(ttk.Frame):
         data = demo_data()
         self.set_data(data["t"], data["signal"], data["truth"], "演示：带随机噪声、尖峰和周期干扰")
 
-    def set_data(self, t, signal, truth=None, name="导入记录", u=None, r=None, live=False, seq=None, transport_stats=None):
+    def set_data(self, t, signal, truth=None, name="导入记录", u=None, r=None, live=False, seq=None, transport_stats=None,
+                 channels=None, channel_units=None, active_channel=None, calibration=None):
         # Validate every column before committing: a rejected snapshot must not
         # replace the last usable experiment or its processed result.
         try:
@@ -201,11 +238,22 @@ class SignalLab(ttk.Frame):
         target_r = self._validate_optional_column(r, len(times), "目标值 r")
         sequence = validate_sequence(seq, len(times))
         transport_stats = validate_transport_stats(transport_stats)
+        channel_metadata = validate_channel_metadata(channels, channel_units, active_channel, calibration, len(times))
         origin = times[0]
         self.dataset = {"t": [value-origin for value in times], "signal": values,
                         "truth": actual_truth, "u": actual_u, "r": target_r,
                         "name": str(name), "live": bool(live)}
         self.last_fourier_processing = None
+        if channel_metadata["channels"] is not None:
+            self.dataset.update(channel_metadata)
+            self.active_channel.set(channel_metadata["active_channel"])
+            self.channel_box.configure(values=list(channel_metadata["channels"]))
+            unit = channel_metadata["channel_units"][channel_metadata["active_channel"]]
+            self.channel_note.configure(text=f"单位 {unit}；切换轴从保留的原始数据及零偏设置重新分析。")
+            self.channel_bar.pack(fill="x", pady=3, before=self.content)
+        else:
+            self.channel_bar.pack_forget()
+            self.active_channel.set("")
         if sequence is not None:
             self.dataset["seq"] = sequence
         if transport_stats is not None:
@@ -225,7 +273,26 @@ class SignalLab(ttk.Frame):
             self._show_unprocessed(raw_result)
         if self.fourier_lab is not None and not self._fourier_publishing:
             self.fourier_lab.recording_changed(live=live)
+        if self.spectral_lab is not None and self.spectral_lab.winfo_manager():
+            if live:
+                self.spectral_lab.note.set(f"有新采集快照 {len(times):,} 点。频谱页仍为上次分析，请点“读取当前记录”刷新。")
+            else:
+                self.spectral_lab.refresh()
         return success
+
+    def select_channel(self):
+        data = self.dataset
+        axis = self.active_channel.get()
+        if not data or axis not in data.get("channels", {}):
+            return False
+        calibration = data.get("calibration") or {}
+        offset = calibration.get("offsets", {}).get(axis, 0.)
+        signal = [value-offset for value in data["channels"][axis]]
+        self.set_data(data["t"], signal, name=data["name"], u=data.get("u"), r=data.get("r"),
+                      seq=data.get("seq"), transport_stats=data.get("transport_stats"), channels=data["channels"],
+                      channel_units=data["channel_units"], active_channel=axis, calibration=data.get("calibration"))
+        self.status.set(f"正在分析 {axis}，原始六轴数据已保留；当前轴零偏 {offset:.6g}。")
+        return True
 
     @staticmethod
     def _validate_optional_column(values, count, label):
@@ -583,7 +650,7 @@ class SignalLab(ttk.Frame):
         def guess(aliases, fallback):
             return next((h for a in aliases for h in headers if h.lower().strip() == a.lower()), fallback)
         time = tk.StringVar(value=guess(("time_s","timestamp_s","timestamp_ms","t_ms","time","t","时间"), "按采样率生成"))
-        signal = tk.StringVar(value=guess(("signal","measured","output","value","y","speed_L"), headers[min(1,len(headers)-1)]))
+        signal = tk.StringVar(value=guess(("signal","measured","output","value","y","selected_signal","raw","gz","speed_L"), headers[min(1,len(headers)-1)]))
         truth = tk.StringVar(value=guess(("truth","ground_truth"), "（无）"))
         actual_u = tk.StringVar(value=guess(("u","input","applied_input","control"), "（无）"))
         target_r = tk.StringVar(value=guess(("r","reference","setpoint","target"), "（无）"))
@@ -611,7 +678,10 @@ class SignalLab(ttk.Frame):
         ttk.Checkbutton(actions, text="时间列单位为毫秒", variable=ms).pack(side="left")
         ttk.Label(actions, text="采样序号（可选）", style="Card.TLabel").pack(side="left", padx=(12, 5))
         ttk.Combobox(actions, textvariable=sequence, values=["（无）"]+headers, width=15, state="readonly").pack(side="left")
-        ttk.Label(panel, text="u 用于下一步模型辨识；r 只表示目标值，不作为真值。参考真值需来自独立可信测量。",
+        mapping_note = ("检测到六轴列：按加速度 m/s²、角速度 rad/s 导入；原始计数或 °/s 请先换算。原始六轴会保留，u/r 仍需单独映射。"
+                        if all(axis in headers for axis in ("ax", "ay", "az", "gx", "gy", "gz")) else
+                        "u 用于下一步模型辨识；r 只表示目标值，不作为真值。参考真值需来自独立可信测量。")
+        ttk.Label(panel, text=mapping_note,
                   style="Muted.TLabel", wraplength=1000).pack(anchor="w", pady=(6, 0))
         ttk.Label(panel, textvariable=self.import_error, foreground=self.colors["orange"],
                   wraplength=1000).pack(anchor="w", pady=(3, 0))
@@ -621,10 +691,25 @@ class SignalLab(ttk.Frame):
                 u = self.map_optional_rows(rows, actual_u.get())
                 r = self.map_optional_rows(rows, target_r.get())
                 seq = self.map_optional_rows(rows, sequence.get())
-                self.set_data(t, y, truth_values, Path(path).name, u=u, r=r, seq=seq)
+                metadata = {}
+                axes = ("ax", "ay", "az", "gx", "gy", "gz")
+                if all(axis in headers for axis in axes):
+                    metadata = {"channels": {axis: self.map_optional_rows(rows, axis) for axis in axes},
+                                "active_channel": signal.get() if signal.get() in axes else rows[0].get("active_channel", "gz")}
+                    for suffix in (".capture.json", ".analysis.json"):
+                        companion = Path(path).with_suffix(suffix)
+                        if companion.exists():
+                            saved = json.loads(companion.read_text(encoding="utf-8-sig"))
+                            metadata.update({key: saved[key] for key in ("channel_units", "active_channel", "calibration") if key in saved})
+                            break
+                    if signal.get() in axes:
+                        metadata["active_channel"] = signal.get()
+                        offset = (metadata.get("calibration") or {}).get("offsets", {}).get(signal.get(), 0.)
+                        y = [value-offset for value in metadata["channels"][signal.get()]]
+                self.set_data(t, y, truth_values, Path(path).name, u=u, r=r, seq=seq, **metadata)
                 self.cancel_import()
                 return True
-            except (ValueError, OSError) as exc:
+            except (ValueError, TypeError, OSError) as exc:
                 self.import_error.set("未导入：" + str(exc))
                 self.status.set("数据导入未完成：" + str(exc))
                 return False
@@ -704,14 +789,16 @@ class SignalLab(ttk.Frame):
             with Path(path).open("w", encoding="utf-8-sig", newline="") as stream:
                 writer = csv.writer(stream)
                 extra_columns = [key for key in ("truth", "u", "r", "seq") if data.get(key) is not None]
-                writer.writerow(["time_s","raw","processed","residual"] + extra_columns)
+                channel_names = list(data.get("channels", {}))
+                writer.writerow(["time_s","raw","processed","residual"] + extra_columns + channel_names)
                 for i, t in enumerate(data["t"]):
                     raw, processed = data["signal"][i], self.result.processed[i]
-                    writer.writerow([t,raw,processed,raw-processed] + [data[key][i] for key in extra_columns])
+                    writer.writerow([t,raw,processed,raw-processed] + [data[key][i] for key in extra_columns] + [data["channels"][axis][i] for axis in channel_names])
             metadata.write_text(json.dumps({"source":self.dataset_name,"algorithm":self.key(),"parameters":self.applied_params,
                                            "description":self.result.info, "live_snapshot":data["live"],
                                            "columns":{"u":"实际施加输入", "r":"目标值，非参考真值", "truth":"独立参考真值（若提供）"},
-                                           "exported_optional_columns":extra_columns},ensure_ascii=False,indent=2),encoding="utf-8")
+                                           "exported_optional_columns":extra_columns,
+                                           **{key: data[key] for key in ("channel_units", "active_channel", "calibration") if key in data}},ensure_ascii=False,indent=2),encoding="utf-8")
             self.status.set("已导出数据 CSV 与同名 .analysis.json 参数记录。")
         except OSError as exc:
             messagebox.showerror("未能完整导出", str(exc), parent=self)

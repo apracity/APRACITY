@@ -42,7 +42,7 @@ class FourierUITests(unittest.TestCase):
         self.assertIs(self.lab.fourier_lab, ui)
         self.assertIs(ui.winfo_toplevel(), self.root)
         self.assertTrue(ui.active)
-        self.assertEqual(len(ui.tabs.tabs()), 4)
+        self.assertEqual(len(ui.tabs.tabs()), 5)
 
     def test_invalid_edit_preserves_components_and_applied_result(self):
         previous, result = list(self.ui.components), self.ui.synthetic
@@ -279,7 +279,7 @@ class FourierUITests(unittest.TestCase):
                     with path.open(encoding="utf-8-sig", newline="") as stream:
                         rows = list(csv.reader(stream))
                     self.assertGreater(len(rows), 100)
-                    self.assertEqual(len(rows[0]), 5 if mode in ("path", "principle") else 3 if mode == "analysis" else 2)
+                    self.assertEqual(len(rows[0]), 5 if mode in ("path", "principle") else 3 if mode in ("analysis", "filter") else 2)
 
 
 if __name__ == "__main__":

@@ -27,6 +27,8 @@ from controllab.ui.tuning_ui import TuningPanel
 from controllab.ui.review_ui import ReviewPanel
 from controllab.ui.health_ui import HealthPanel
 from controllab.ui.frequency_ui import FrequencyPanel
+from controllab.ui.control_design_ui import ControlDesignPanel
+from controllab.ui.deployment_ui import DeploymentPanel
 from controllab.io.experiment_report import build_report, report_filename, write_report
 from controllab.paths import data_dir, resource_path
 
@@ -45,7 +47,8 @@ FIELD_STEPS = {"gain":"0.1", "tau":"0.01", "wn":"0.5", "zeta":"0.05", "kp":"0.1"
                "rate_limit":"0.1", "qy":"1", "qv":"0.1", "effort":"0.05", "horizon":"1", "smoothness":"0.05",
                "observer_pole_factor":"0.1", "observer_q":"0.00001", "observer_r":"0.001",
                "target":"0.1", "frequency":"0.1", "dt":"0.001", "duration":"0.5", "delay":"0.01", "noise":"0.01",
-               "disturbance":"0.1", "disturb_at":"0.1", "b":"0.05", "c":"0.05", "integral_separation":"0.1"}
+               "disturbance":"0.1", "disturb_at":"0.1", "b":"0.05", "c":"0.05", "integral_separation":"0.1",
+               "measurement_tf":"0.005", "measurement_quantum":"0.001"}
 FIELD_BOUNDS = {"gain":(.001,100),"tau":(.0001,100),"wn":(.01,100),"zeta":(0,5),"dt":(.0001,.2),
                 "duration":(.1,120),"tf":(0,10),"frequency":(.01,100),"limit":(.001,10000),"noise":(0,100),
                 "delay":(0,10),"rate_limit":(.001,10000),"disturb_at":(0,120),"qy":(.001,10000),"qv":(0,10000),
@@ -53,7 +56,7 @@ FIELD_BOUNDS = {"gain":(.001,100),"tau":(.0001,100),"wn":(.01,100),"zeta":(0,5),
                 "observer_pole_factor":(1.5,8),"observer_q":(1e-9,1),"observer_r":(1e-9,1e6),
                 "disturbance":(-10000,10000),"kp":(0,10000),"ki":(0,10000),"kd":(0,10000),
                 "inner_kp":(0,10000),"inner_ki":(0,10000),"b":(0,1),"c":(0,1),
-                "integral_separation":(0,1e6)}
+                "integral_separation":(0,1e6), "measurement_tf":(0,10), "measurement_quantum":(0,10000)}
 
 
 class ScrollPanel(ttk.Frame):
@@ -648,6 +651,10 @@ class App(tk.Tk):
                            ("duration", "实验时长 / s"), ("delay", "执行时延 / s"), ("noise", "测量噪声 σ"),
                            ("disturbance", "对象输入扰动"), ("disturb_at", "扰动时刻 / s")):
             self.field(settings, key, label)
+        self.section(settings, "测量反馈链")
+        self.field(settings, "measurement_tf", "完整测量低通 τ / s（0旁路）")
+        self.field(settings, "measurement_quantum", "测量量化步长（0关闭）")
+        ttk.Label(settings, text="完整测量滤波会改变反馈延迟与稳定裕度；与仅作用于微分支路的 Tf 不同。", style="Muted.TLabel", wraplength=250).pack(fill="x")
         ttk.Checkbutton(settings, text="参数修改后自动计算", variable=self.auto).pack(anchor="w", pady=(16, 8))
         ttk.Label(settings, text="量纲采用归一化单位；噪声种子固定，便于比较。", style="Muted.TLabel", wraplength=250).pack(anchor="w", pady=(0, 14))
         ttk.Button(left, text="运行仿真   Ctrl + Enter", style="Accent.TButton", command=lambda: self.run(background=True)).pack(fill="x", padx=15, pady=(10, 5))
@@ -702,6 +709,29 @@ class App(tk.Tk):
         self.frequency_panel = FrequencyPanel(self.frequency_page, Plot, COLORS, FONT, self.status,
                                               self.get_config, self.open_time_domain)
         self.frequency_panel.pack(fill="both", expand=True)
+        self.design_page = ttk.Frame(self.control_tabs)
+        self.control_tabs.add(self.design_page, text="经典设计与模型复验")
+        self.design_panel = ControlDesignPanel(self.design_page, Plot, COLORS, FONT, self.get_config, self.adopt_robust_candidate)
+        self.design_panel.pack(fill="both", expand=True)
+        self.deployment_page = ttk.Frame(self.control_tabs)
+        self.control_tabs.add(self.deployment_page, text="参数下发与回读")
+        self.deployment_panel = DeploymentPanel(self.deployment_page, COLORS, FONT, self.get_config,
+                                                on_verified=self.deployment_verified,
+                                                is_capture_active=lambda: bool(self.debug_panel.receiver and self.debug_panel.receiver.status in ("connecting", "connected")))
+        self.deployment_panel.pack(fill="both", expand=True)
+
+    def adopt_robust_candidate(self, config):
+        self.set_config(config)
+        self.control_tabs.select(self.manual_page)
+        self.status.set("已采用有限角点下的局部 PID 候选，正在重新仿真；设备参数未修改。")
+        self.run(background=True)
+
+    def deployment_verified(self, result):
+        config = result.config
+        offset = self._model_offset if self._identified_signature == model_signature(config) else 0.
+        self.review_panel.register_config(config, offset, confirmed=True)
+        self.review_panel.note.set(f"CP1 版本 {result.revision} 已在 {result.port} 应答并回读匹配；已登记发送时参数，下一步采集真实响应复验。")
+        self.status.set(f"设备参数版本 {result.revision} 已回读确认并登记到实测复盘。")
 
     def open_time_domain(self):
         self.show_page("sim")
@@ -1053,8 +1083,10 @@ class App(tk.Tk):
     def draw_simulation(self):
         tr = self.trace
         series = [("目标 r", COLORS["orange"], tr.t, tr.r, True), ("输出 y", COLORS["blue"], tr.t, tr.y, False)]
-        if self.last_config.noise:
-            series.insert(1, ("测量值", COLORS["raw"], tr.t, tr.measured, False))
+        if self.last_config.noise or self.last_config.measurement_tf or self.last_config.measurement_quantum:
+            series.insert(1, ("实际反馈（量化/低通后）", COLORS["raw"], tr.t, tr.measured, False))
+            if tr.raw_measured:
+                series.insert(1, ("原始测量（反馈处理前）", COLORS["purple"], tr.t, tr.raw_measured, True))
         controls = [("控制量 u", COLORS["green"], tr.t, tr.u, False)]
         if self.baseline:
             base, label = self.baseline
@@ -1191,7 +1223,8 @@ class App(tk.Tk):
     def receive_recording(self, data, navigate=False, live=False):
         self.signal_lab.set_data(data["t"], data["signal"], data.get("truth"), data.get("name", "设备采集"),
                                  u=data.get("u"), r=data.get("r"), live=live,
-                                 seq=data.get("seq"), transport_stats=data.get("transport_stats"))
+                                 seq=data.get("seq"), transport_stats=data.get("transport_stats"),
+                                 **{key: data.get(key) for key in ("channels", "channel_units", "active_channel", "calibration")})
         if navigate:
             self.show_page("signal")
 
@@ -1247,7 +1280,7 @@ class App(tk.Tk):
             self.status.set("参数未登记：" + str(exc))
             return False
         self.show_page("review")
-        self.review_panel.note.set("已复制当前设置。请先在设备中应用并核对，再勾选“已核对采集时的实机参数”；本软件不发送参数。")
+        self.review_panel.note.set("此入口只复制当前设置。请在设备中应用并核对，再勾选“已核对采集时的实机参数”；CP1 下发需使用独立入口并完成回读。")
         frequency = self.matching_frequency(config)
         if frequency is not None:
             stats = frequency.stats
@@ -1284,7 +1317,7 @@ class App(tk.Tk):
                                         if key not in ("fit_y", "one_step_y")}
         dataset = None if lab.dataset is None else {key: lab.dataset.get(key) for key in ("t", "signal", "truth", "u", "r", "name")}
         if dataset is not None:
-            dataset.update({key: lab.dataset[key] for key in ("seq", "transport_stats") if lab.dataset.get(key) is not None})
+            dataset.update({key: lab.dataset[key] for key in ("seq", "transport_stats", "channels", "channel_units", "active_channel", "calibration") if lab.dataset.get(key) is not None})
         return {"version": 1, "config": asdict(self.get_config()), "dataset": dataset,
                 "signal_algorithm": lab.key(), "signal_params": lab.current_params(),
                 "signal_params_cache": lab._parameter_cache, "identification": identification, "baseline": baseline,
@@ -1320,7 +1353,8 @@ class App(tk.Tk):
         lab.algorithm.set(ALGORITHMS[payload["signal_algorithm"]])
         if data:
             lab.set_data(data["t"], data["signal"], data.get("truth"), data.get("name", "实验数据"), u=data.get("u"), r=data.get("r"),
-                         seq=data.get("seq"), transport_stats=data.get("transport_stats"))
+                         seq=data.get("seq"), transport_stats=data.get("transport_stats"),
+                         **{key: data.get(key) for key in ("channels", "channel_units", "active_channel", "calibration")})
             self.identification.set_data({**data, "raw_signal": data["signal"], "signal": list(lab.result.processed)})
         else:
             lab.dataset, lab.result = None, None
@@ -1463,7 +1497,7 @@ class App(tk.Tk):
             if job is not None:
                 self.after_cancel(job)
                 setattr(self, name, None)
-        for name in ("tuning_panel", "review_panel", "frequency_panel", "capture_health",
+        for name in ("tuning_panel", "review_panel", "frequency_panel", "design_panel", "deployment_panel", "capture_health",
                      "review_health", "signal_lab", "identification", "debug_panel"):
             panel = getattr(self, name, None)
             if panel is not None:
@@ -1484,6 +1518,8 @@ class App(tk.Tk):
         self.tuning_panel.shutdown()
         self.review_panel.shutdown()
         self.frequency_panel.shutdown()
+        self.design_panel.shutdown()
+        self.deployment_panel.shutdown()
         self.capture_health.shutdown()
         self.review_health.shutdown()
         self.signal_lab.shutdown()

@@ -532,7 +532,7 @@ class HealthUITests(unittest.TestCase):
                 self.assertTrue(review.compare_button.winfo_ismapped())
                 app.open_capture_health()
                 app.update()
-                self.assertEqual(debug.notebook.index('current'), 4)
+                self.assertEqual(debug.notebook.select(), str(app.capture_health_page))
                 self.assertTrue(debug.compact_connection.winfo_ismapped())
                 self.assertFalse(debug.connection_toolbar.winfo_ismapped())
                 self.assertTrue(app.capture_health.start_button.winfo_ismapped())

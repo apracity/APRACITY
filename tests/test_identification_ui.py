@@ -88,7 +88,7 @@ class IdentificationUITests(unittest.TestCase):
     def test_default_auto_and_existing_methods_are_available_without_extra_window(self):
         self.assertEqual(self.panel.method.get(), self.panel.METHODS["auto"])
         self.assertEqual(set(self.panel.METHODS), {"auto", "arx", "step"})
-        self.assertEqual(len(self.panel.notebook.tabs()), 2)
+        self.assertEqual(len(self.panel.notebook.tabs()), 4)
         self.assertEqual(str(self.panel.transfer_button.cget("state")), "disabled")
         self.assertTrue(self.panel.candidate_table.cget("yscrollcommand"))
         self.assertTrue(self.panel.candidate_table.cget("xscrollcommand"))

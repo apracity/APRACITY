@@ -13,6 +13,8 @@ from tkinter import filedialog, messagebox, ttk
 from controllab.ui.cached_notebook import CachedNotebook
 
 from controllab.io.serial_transport import ProtocolParser, SerialReceiver, encode_frame, list_ports
+from controllab.io.serial_transport import encode_imu_frame
+from controllab.core.channel_calibration import IMU_CHANNELS, IMU_UNITS, estimate_static_offsets
 from controllab.core.sample_metadata import validate_transport_stats
 from controllab.paths import resource_path
 
@@ -31,6 +33,14 @@ class DebugPanel(ttk.Frame):
         self._last_sync_attempt = 0.
         self.receiver = self.demo_parser = None
         self.rows, self.ports = [], []
+        self.active_channel = tk.StringVar(value="y")
+        self.apply_calibration = tk.BooleanVar(value=False)
+        self.calibration = {"offsets": {}, "reference": {}, "std": {}}
+        self.calibration_start = tk.StringVar(value="0")
+        self.calibration_end = tk.StringVar(value="2")
+        self.calibration_expected = tk.StringVar(value="")
+        self._calibration_axis = "y"
+        self.calibration_note = tk.StringVar(value="CL2 保留六轴原始数据；角速度静止参考为 0，加速度必须指定含重力的静止期望值。")
         self.live_analysis = tk.BooleanVar(value=False)
         self.frozen = tk.BooleanVar(value=False)
         self.follow_live = tk.BooleanVar(value=True)
@@ -70,7 +80,7 @@ class DebugPanel(ttk.Frame):
         actions=ttk.Frame(toolbar,style="Card.TFrame")
         actions.pack(fill="x",pady=(10,0))
         ttk.Button(actions,text="送入第 2 步",command=lambda:self.publish(navigate=True)).pack(side="right")
-        ttk.Combobox(actions,textvariable=self.mode_var,values=["CL1 / CRC16","CSV / 表头"],state="readonly",width=14).pack(side="left",padx=(0,8))
+        ttk.Combobox(actions,textvariable=self.mode_var,values=["CL1 / CRC16","CL2 / 六轴 SI","CSV / 表头"],state="readonly",width=14).pack(side="left",padx=(0,8))
         ttk.Button(actions,text="连接",width=5,style="Accent.TButton",command=self.connect).pack(side="left",padx=(0,8))
         ttk.Button(actions,text="断开",width=5,command=self.disconnect).pack(side="left",padx=(0,8))
         ttk.Button(actions,text="模拟采集",width=8,command=self.start_demo).pack(side="left",padx=(0,12))
@@ -91,13 +101,14 @@ class DebugPanel(ttk.Frame):
         ttk.Button(self.compact_connection, text="返回连接与波形", command=lambda: self.notebook.select(0)).pack(side="right", padx=(8, 0))
         self.compact_connection.bind("<Configure>", lambda e: self.compact_connection_label.configure(wraplength=max(220, e.width-180)))
         self.notebook.bind("<<NotebookTabChanged>>", self.toggle_health_layout, add="+")
-        monitor, packets, protocol, audit = (ttk.Frame(notebook) for _ in range(4))
+        monitor, packets, protocol, audit, calibration_panel = (ttk.Frame(notebook) for _ in range(5))
         notebook.add(monitor,text="实时波形")
         notebook.add(packets,text="采集记录")
         notebook.add(protocol,text="传输协议")
         notebook.add(audit,text="算法逐项自检")
-        monitor.rowconfigure(1,weight=3,minsize=140)
-        monitor.rowconfigure(2,weight=2,minsize=120)
+        notebook.add(calibration_panel,text="六轴与静止校准")
+        monitor.rowconfigure(2,weight=3,minsize=140)
+        monitor.rowconfigure(3,weight=2,minsize=120)
         monitor.columnconfigure(0,weight=1)
         live_tools = ttk.Frame(monitor)
         live_tools.grid(row=0,column=0,sticky="ew",pady=(4,6))
@@ -109,10 +120,21 @@ class DebugPanel(ttk.Frame):
         ttk.Label(live_tools,text="秒（最多 3000 点）").pack(side="left",padx=(4,12))
         ttk.Checkbutton(live_tools,text="显示目标 r",variable=self.show_reference,command=self.refresh_live).pack(side="left")
         ttk.Label(live_tools,textvariable=self.live_note).pack(side="right",padx=8)
+        channel_tools = ttk.Frame(monitor)
+        channel_tools.grid(row=1,column=0,sticky="ew",pady=(0,5))
+        ttk.Label(channel_tools,text="当前通道").pack(side="left")
+        self.channel_box = ttk.Combobox(channel_tools,textvariable=self.active_channel,values=["y"],state="readonly",width=7)
+        self.channel_box.pack(side="left",padx=6)
+        self.channel_box.bind("<<ComboboxSelected>>", self.channel_changed)
+        ttk.Checkbutton(channel_tools,text="应用已确认的静止校准",variable=self.apply_calibration,
+                        command=self.channel_changed).pack(side="left",padx=8)
+        ttk.Button(channel_tools,text="校准设置",command=lambda:self.notebook.select(calibration_panel)).pack(side="left",padx=8)
+        ttk.Label(channel_tools,text="CL2：加速度 m/s² · 角速度 rad/s",foreground=colors["muted"]).pack(side="left")
         self.live_plot=plot_class(monitor,"设备输出与目标","设备定义单位",height=300,include_zero=False)
-        self.live_plot.grid(row=1,column=0,sticky="nsew",pady=(0,10))
+        self.live_plot.grid(row=2,column=0,sticky="nsew",pady=(0,10))
         self.input_plot=plot_class(monitor,"实际施加输入 u","设备定义单位",height=170)
-        self.input_plot.grid(row=2,column=0,sticky="nsew")
+        self.input_plot.grid(row=3,column=0,sticky="nsew")
+        self.build_calibration(calibration_panel)
         export_bar=ttk.Frame(packets)
         export_bar.pack(fill="x",pady=10)
         ttk.Label(export_bar,text="显示最近 200 条已解析记录；导出保留本次全部有效采样。").pack(side="left")
@@ -147,6 +169,86 @@ class DebugPanel(ttk.Frame):
         self.refresh_ports()
         self.live_analysis.trace_add("write", self._live_analysis_changed)
         self._tick_id=self.after(100,self.tick)
+
+    def build_calibration(self, parent):
+        ttk.Label(parent,text="选定你确认静止的一段，再计算当前轴的测量值 − 期望值。原始六轴始终保留。",
+                  wraplength=850,font=(self.font,11,"bold")).pack(fill="x",pady=12)
+        axis_row=ttk.Frame(parent)
+        axis_row.pack(fill="x",pady=8)
+        ttk.Label(axis_row,text="校准通道").pack(side="left")
+        self.calibration_channel_box=ttk.Combobox(axis_row,textvariable=self.active_channel,values=["y"],state="readonly",width=7)
+        self.calibration_channel_box.pack(side="left",padx=8)
+        self.calibration_channel_box.bind("<<ComboboxSelected>>",self.channel_changed)
+        ttk.Button(axis_row,text="模拟六轴",command=self.start_imu_demo).pack(side="left",padx=12)
+        values=ttk.Frame(parent)
+        values.pack(fill="x",pady=8)
+        for title,var in (("静止起点 / s",self.calibration_start),("终点 / s",self.calibration_end),
+                          ("该轴静止期望值",self.calibration_expected)):
+            ttk.Label(values,text=title).pack(side="left",padx=(0,5))
+            ttk.Entry(values,textvariable=var,width=12).pack(side="left",padx=(0,16))
+        buttons=ttk.Frame(parent)
+        buttons.pack(fill="x",pady=8)
+        ttk.Button(buttons,text="计算并应用当前轴校准",style="Accent.TButton",command=self.calibrate_channel).pack(side="left")
+        ttk.Button(buttons,text="清除当前轴校准",command=self.clear_calibration).pack(side="left",padx=10)
+        ttk.Checkbutton(buttons,text="应用校准",variable=self.apply_calibration,command=self.channel_changed).pack(side="left")
+        ttk.Label(parent,textvariable=self.calibration_note,wraplength=850,justify="left").pack(fill="x",pady=12)
+        ttk.Label(parent,text="加速度计静止时仍受重力影响。例如已知水平姿态的 z 轴期望可能为 +9.80665 m/s²；实际正负取决于安装方向。单姿态校准只能估计该姿态下的偏差，不能替代六面标定。\n角速度的静止均值可作零偏估计，但一段记录不能证明长期无漂移。CL2 没有电机输入 u，不可把其他轴作为 u 送去辨识。",
+                  wraplength=850,foreground=self.colors["muted"],justify="left").pack(fill="x",pady=10)
+
+    def available_channels(self, rows=None):
+        rows=self.rows if rows is None else rows
+        return list(IMU_CHANNELS) if rows and all(frame.channels is not None for frame in rows) else ["y"]
+
+    def selected_values(self, rows):
+        available=self.available_channels(rows)
+        channel=self.active_channel.get()
+        if channel not in available:
+            channel="gz" if "gz" in available else "y"
+            self.active_channel.set(channel)
+        self.channel_box.configure(values=available)
+        self.calibration_channel_box.configure(values=available)
+        values=[frame.channels[channel] if frame.channels is not None and channel != "y" else frame.y for frame in rows]
+        offset=self.calibration["offsets"].get(channel,0.) if self.apply_calibration.get() else 0.
+        return channel,[value-offset for value in values]
+
+    def channel_changed(self, event=None):
+        channel=self.active_channel.get()
+        if channel != self._calibration_axis:
+            self.calibration_expected.set("" if channel.startswith("a") else "0")
+            self._calibration_axis=channel
+        self._sync_revision += 1
+        self._sync_pending=(self._sync_generation,self._sync_revision)
+        self.refresh_live()
+
+    def calibrate_channel(self):
+        try:
+            if self.active_channel.get() not in IMU_CHANNELS or self.available_channels() == ["y"]:
+                raise ValueError("请先采集 CL2 六轴，或使用“模拟六轴”核对流程。")
+            channel=self.active_channel.get()
+            origin=self.rows[0].t_ms
+            times=[(row.t_ms-origin)/1000 for row in self.rows]
+            expected=self.calibration_expected.get().strip()
+            reference={} if not expected else {channel:float(expected)}
+            result=estimate_static_offsets(times,{channel:[row.channels[channel] for row in self.rows]},
+                                           float(self.calibration_start.get()),float(self.calibration_end.get()),reference)
+            for key in ("offsets","reference","std"):
+                self.calibration[key].update(result[key])
+            for key in ("interval","samples","assumption"):
+                self.calibration[key]=result[key]
+            self.apply_calibration.set(True)
+            self.channel_changed()
+            self.calibration_note.set(f"{channel}：偏差 {result['offsets'][channel]:.7g} {IMU_UNITS[channel]}，静止段标准差 {result['std'][channel]:.5g}，{result['samples']} 点。校准值 = 原始值 − 偏差；参考 {result['reference'][channel]:.7g}，原始数据未覆盖。")
+            return True
+        except (ValueError,TypeError) as exc:
+            self.calibration_note.set("未校准："+str(exc))
+            return False
+
+    def clear_calibration(self):
+        channel=self.active_channel.get()
+        for key in ("offsets","reference","std"):
+            self.calibration[key].pop(channel,None)
+        self.channel_changed()
+        self.calibration_note.set(f"已清除 {channel} 校准；原始样本保持原样。")
 
     def _remember_analysis_target(self):
         if self.get_analysis_target is not None:
@@ -207,6 +309,12 @@ class DebugPanel(ttk.Frame):
         if self.rows and not messagebox.askyesno("开始新采集","将清空当前采集缓存；需要保留时请先导出采集 CSV。继续？",parent=self):
             return False
         self.rows=[]
+        self.calibration={"offsets":{},"reference":{},"std":{}}
+        self.apply_calibration.set(False)
+        self.active_channel.set("y")
+        self._calibration_axis="y"
+        self.calibration_expected.set("")
+        self.calibration_note.set("新采集未使用上一份记录的校准。请重新选择确认静止的区间。")
         self.frozen.set(False)
         self.follow_live.set(True)
         self.live_note.set("等待采样；实时波形独立于同步分析。")
@@ -237,7 +345,8 @@ class DebugPanel(ttk.Frame):
             if not self.reset_capture():
                 return
             self.disconnect()
-            self.receiver=SerialReceiver(port,baudrate=baud,mode="cl1" if self.mode_var.get().startswith("CL1") else "csv")
+            mode="cl1" if self.mode_var.get().startswith("CL1") else "cl2" if self.mode_var.get().startswith("CL2") else "csv"
+            self.receiver=SerialReceiver(port,baudrate=baud,mode=mode)
             self.receiver.start()
             self.source_name=f"{self.connection_kind.get()} / {port}"
             self.connection_note.set("正在连接 "+port+"；收到有效帧后显示采样。")
@@ -264,10 +373,29 @@ class DebugPanel(ttk.Frame):
         self.connection_note.set("模拟采集中：编码、CRC、分帧与解析均走 CL1 数据通路；不是已连接硬件。")
         self.log("开始模拟采集。")
 
+    def start_imu_demo(self):
+        if not self.reset_capture():
+            return
+        self.disconnect()
+        self.receiver=None
+        self.demo_parser=ProtocolParser(mode="cl2")
+        self.demo_index=0
+        self.active_channel.set("gz")
+        self.source_name="六轴合成采集 / CL2 SI（非硬件实测）"
+        self.connection_note.set("模拟六轴：前 2 秒静止，其后周期转动；所有通道经 CL2 编码、CRC 和解析。")
+        self.log("开始六轴合成采集，未打开任何 COM。")
+
     def _demo_frames(self):
         raw=b""
         for _ in range(10):
             index=self.demo_index
+            if self.demo_parser.mode == "cl2":
+                t=index*.02
+                motion=0. if t <= 2 else .5*math.sin(2*math.pi*.7*(t-2))
+                raw+=encode_imu_frame(index,index*20,.03,-.02,9.84665,
+                                      .01+motion,.015+.5*motion,-.02-motion)
+                self.demo_index+=1
+                continue
             u=1.0 if (index//200)%2 else 0.2
             decay=math.exp(-0.01/0.3)
             y=self.demo_y+self.demo_rng.gauss(0,0.012)
@@ -340,8 +468,9 @@ class DebugPanel(ttk.Frame):
         if not self.rows:
             return
         latest = self.rows[-1]
+        channel,values=self.selected_values([latest])
         state = "画面冻结" if self.frozen.get() else "跟随最新" if self.follow_live.get() else "查看历史"
-        self.live_note.set(f"{state} · 最新 y {latest.y:.6g}")
+        self.live_note.set(f"{state} · 最新 {channel} {values[-1]:.6g} {IMU_UNITS.get(channel,'')}")
 
     def draw_live(self):
         if not self.rows:
@@ -354,14 +483,34 @@ class DebugPanel(ttk.Frame):
             self.live_plot.view_range = self.input_plot.view_range = None
         origin=self.rows[0].t_ms
         times=[(r.t_ms-origin)/1000 for r in selected]
-        lines = [("测量 y",self.colors["blue"],times,[r.y for r in selected],False)]
-        if self.show_reference.get():
+        channel,values=self.selected_values(selected)
+        multi=channel != "y"
+        self.live_plot.unit=IMU_UNITS[channel] if multi else "设备定义单位"
+        label=channel+(" 校准后" if multi and self.apply_calibration.get() and channel in self.calibration["offsets"] else " 原始") if multi else "测量 y"
+        lines = [(label,self.colors["blue"],times,values,False)]
+        if multi and self.apply_calibration.get() and channel in self.calibration["offsets"]:
+            lines.append((channel+" 原始",self.colors["orange"],times,[r.channels[channel] for r in selected],True))
+        if self.show_reference.get() and not multi:
             lines.append(("目标 r",self.colors["orange"],times,[r.r for r in selected],True))
         self.live_plot.set_data(lines)
-        self.input_plot.set_data([("输入 u",self.colors["green"],times,[r.u for r in selected],False)])
+        self.input_plot.title="六轴原始角速度（CL2 不包含控制输入 u）" if multi else "实际施加输入 u"
+        self.input_plot.unit="rad/s" if multi else "设备定义单位"
+        if multi:
+            self.input_plot.set_data([(axis,self.colors[color],times,[r.channels[axis] for r in selected],False)
+                                     for axis,color in (("gx","green"),("gy","purple"),("gz","orange"))])
+        else:
+            self.input_plot.set_data([("输入 u",self.colors["green"],times,[r.u for r in selected],False)])
+        columns=("seq","time",*IMU_CHANNELS) if multi else ("seq","time","u","y","r")
+        if tuple(self.table["columns"]) != columns:
+            self.table.configure(columns=columns)
+            titles=("序号","时间 / s",*IMU_CHANNELS) if multi else ("序号","时间 / s","实际输入 u","测量 y","目标 r")
+            for key,title in zip(columns,titles):
+                self.table.heading(key,text=title)
+                self.table.column(key,width=100 if multi else 120,anchor="e")
         self.table.delete(*self.table.get_children())
         for frame in self.rows[-200:]:
-            self.table.insert("", "end", values=(frame.seq,f"{(frame.t_ms-origin)/1000:.3f}",f"{frame.u:.6g}",f"{frame.y:.6g}",f"{frame.r:.6g}"))
+            values=(frame.seq,f"{(frame.t_ms-origin)/1000:.3f}",*(f"{frame.channels[k]:.6g}" for k in IMU_CHANNELS)) if multi else (frame.seq,f"{(frame.t_ms-origin)/1000:.3f}",f"{frame.u:.6g}",f"{frame.y:.6g}",f"{frame.r:.6g}")
+            self.table.insert("", "end", values=values)
 
     def recording(self,limit=None):
         rows=self.rows[-limit:] if limit else self.rows
@@ -374,11 +523,26 @@ class DebugPanel(ttk.Frame):
             counters.pop("sequence_gaps", None)
         if not all(r.crc_verified for r in rows):
             counters.pop("crc_errors", None)
-        return {"t":[(r.t_ms-origin)/1000 for r in rows],"signal":[r.y for r in rows],
+        channel,values=self.selected_values(rows)
+        data={"t":[(r.t_ms-origin)/1000 for r in rows],"signal":values,
                 "u":[r.u for r in rows],"r":[r.r for r in rows],"truth":None,
                 "seq": [r.seq for r in rows] if device_sequence else None,
                 "transport_stats": counters,
                 "name":getattr(self,"source_name","采集记录")}
+        if channel != "y":
+            applied=json.loads(json.dumps(self.calibration)) if self.apply_calibration.get() else None
+            # Live snapshots rebase t to their first retained sample. Keep the
+            # calibration interval on that same time axis, even if it is now
+            # before the current window and therefore has negative times.
+            if applied is not None and "interval" in applied:
+                shift=(origin-self.rows[0].t_ms)/1000
+                applied["interval"]={key:value-shift for key,value in applied["interval"].items()}
+            data.update(channels={axis:[r.channels[axis] for r in rows] for axis in IMU_CHANNELS},
+                        channel_units=dict(IMU_UNITS),active_channel=channel,
+                        calibration=applied,
+                        u=None,r=None)
+            data["name"]+=f" / {channel} / {IMU_UNITS[channel]}"+(" / 静止校准" if self.apply_calibration.get() and channel in self.calibration["offsets"] else "")
+        return data
 
     def publish(self,navigate=False,live=False):
         if len(self.rows)<5:
@@ -409,8 +573,24 @@ class DebugPanel(ttk.Frame):
                 with Path(path).open("w",encoding="utf-8-sig",newline="") as stream:
                     writer=csv.writer(stream)
                     device_sequence = all(row.seq_from_device for row in self.rows)
-                    writer.writerow(["seq" if device_sequence else "received_row", "t_ms","u","y","r"])
-                    writer.writerows((f.seq,f.t_ms,f.u,f.y,f.r) for f in self.rows)
+                    if self.available_channels() != ["y"]:
+                        channel,values=self.selected_values(self.rows)
+                        writer.writerow(["seq" if device_sequence else "received_row","t_ms",*IMU_CHANNELS,"active_channel","selected_signal"])
+                        writer.writerows((f.seq,f.t_ms,*(f.channels[axis] for axis in IMU_CHANNELS),channel,value) for f,value in zip(self.rows,values))
+                    else:
+                        writer.writerow(["seq" if device_sequence else "received_row", "t_ms","u","y","r"])
+                        writer.writerows((f.seq,f.t_ms,f.u,f.y,f.r) for f in self.rows)
+                if self.available_channels() != ["y"]:
+                    metadata={"version":1,"channel_units":dict(IMU_UNITS),"active_channel":self.active_channel.get(),
+                              "calibration":self.calibration if self.apply_calibration.get() else None,
+                              "calibration_presets":self.calibration,"apply_calibration":self.apply_calibration.get()}
+                    try:
+                        Path(path).with_suffix(".capture.json").write_text(json.dumps(metadata,ensure_ascii=False,indent=2,allow_nan=False),encoding="utf-8")
+                    except (OSError,ValueError) as exc:
+                        message="CSV 已写入，但未完整导出六轴元数据："+str(exc)
+                        self.connection_note.set(message)
+                        self.status.set(message)
+                        return
                 self.status.set("采集记录已导出："+path)
             except OSError as exc:
                 self.connection_note.set("导出失败："+str(exc))

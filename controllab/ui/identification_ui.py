@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import csv
+import copy
 import json
 import math
 import queue
@@ -9,10 +10,13 @@ import tkinter as tk
 from dataclasses import asdict
 from pathlib import Path
 from tkinter import filedialog, ttk
+import numpy as np
 from controllab.ui.cached_notebook import CachedNotebook
 
-from controllab.core.control_core import CONTROLLERS, MODELS, SimulationCancelled
+from controllab.core.control_core import CONTROLLERS, MODELS, SimulationCancelled, read_csv
+from controllab.core.experiment_design import excitation_plan
 from controllab.core.model_identification import identify_model
+from controllab.core.model_validation import validate_independent
 
 
 class IdentificationPanel(ttk.Frame):
@@ -22,6 +26,12 @@ class IdentificationPanel(ttk.Frame):
         super().__init__(parent)
         self.colors, self.status, self.on_apply = colors, status, on_apply
         self.dataset = self.result = self.fit_data = None
+        self.validation_result = self.plan_result = None
+        self._validation_rows = None
+        self._validation_path = None
+        self._validation_generation = 0
+        self._validation_thread = None
+        self._validation_results = queue.Queue()
         self._generation, self._closed = 0, False
         self._fit_thread = None
         self._fit_cancel = None
@@ -67,8 +77,10 @@ class IdentificationPanel(ttk.Frame):
             ttk.Entry(options, textvariable=var, width=8).pack(side="left", padx=(0, 10))
         ttk.Checkbutton(options, text="使用处理后的 y", variable=self.processed, command=self.invalidate).pack(side="left")
         ttk.Checkbutton(options, text="开环 / 外部激励记录", variable=self.open_loop, command=self.invalidate).pack(side="left", padx=10)
-        ttk.Label(self, textvariable=self.scores, font=("Consolas", 11), foreground=colors["ink"]).pack(fill="x", pady=(0, 10))
-        ttk.Label(self, textvariable=self.recommendation, foreground=colors["ink"], font=(font, 10, "bold")).pack(fill="x", pady=(0, 5))
+        self.score_label = ttk.Label(self, textvariable=self.scores, font=("Consolas", 11), foreground=colors["ink"])
+        self.score_label.pack(fill="x", pady=(0, 10))
+        self.recommendation_label = ttk.Label(self, textvariable=self.recommendation, foreground=colors["ink"], font=(font, 10, "bold"))
+        self.recommendation_label.pack(fill="x", pady=(0, 5))
         self.note_label = ttk.Label(self, textvariable=self.application_note, wraplength=1030,
                                    foreground=colors["muted"], justify="left")
         self.note_label.pack(fill="x", pady=(0, 8))
@@ -113,18 +125,36 @@ class IdentificationPanel(ttk.Frame):
         detail_scroll = ttk.Scrollbar(details, orient="vertical", command=self.detail_text.yview)
         detail_scroll.grid(row=0, column=1, sticky="ns")
         self.detail_text.configure(yscrollcommand=detail_scroll.set)
+        self.build_planning(plot_class)
+        self.build_validation(plot_class)
+        self._fit_only = (controls, self.score_label, self.recommendation_label, self.note_label)
+        self._fit_pack = {widget: widget.pack_info() for widget in self._fit_only}
+        self.notebook.bind("<<NotebookTabChanged>>", self.show_fit_controls, add="+")
         self._candidates = []
         self.note.trace_add("write", lambda *_: self.show_candidate())
-        self.bind("<Configure>", lambda event: self.note_label.configure(wraplength=max(400, event.width-10)))
+        self.bind("<Configure>", self.resize_notes)
         for var in (self.max_delay, self.start, self.end):
             var.trace_add("write", lambda *_: self.invalidate())
         self._poll_id = self.after(80, self.poll)
+
+    def show_fit_controls(self, event=None):
+        fitting = self.notebook.index(self.notebook.select()) < 2
+        for widget in self._fit_only:
+            if fitting:
+                widget.pack(**self._fit_pack[widget], before=self.notebook)
+            else:
+                widget.pack_forget()
+
+    def resize_notes(self, event):
+        for label in (self.note_label, self.plan_info_label, self.validation_info_label):
+            label.configure(wraplength=max(350, event.width-20))
 
     def invalidate(self, *_):
         self._generation += 1
         if self._fit_cancel is not None:
             self._fit_cancel.set()
         self.result = self.fit_data = None
+        self.clear_validation()
         self.transfer_button.configure(state="disabled")
         self.auto_button.configure(state="disabled")
         self.scores.set("参数或区间已修改，请重新辨识。")
@@ -242,6 +272,18 @@ class IdentificationPanel(ttk.Frame):
                 self.accept_result(*result)
         except queue.Empty:
             pass
+        try:
+            while True:
+                generation, result, error, name = self._validation_results.get_nowait()
+                self._validation_thread = None
+                self.validation_button.configure(state="normal")
+                if generation == self._validation_generation:
+                    if error:
+                        self.validation_info.set("独立复验未完成："+error)
+                    else:
+                        self.accept_validation(result, name)
+        except queue.Empty:
+            pass
         self._poll_id = self.after(80, self.poll)
 
     def accept_result(self, generation, record, result, error):
@@ -256,6 +298,7 @@ class IdentificationPanel(ttk.Frame):
             self.application_note.set("辨识已取消；控制参数未修改。")
             return
         self.result, self.fit_data = result, record
+        self.clear_validation()
         stats = result.stats
         def number(key):
             value = stats.get(key)
@@ -378,6 +421,208 @@ class IdentificationPanel(ttk.Frame):
         self.detail_text.insert("1.0", text)
         self.detail_text.configure(state="disabled")
 
+    def build_planning(self, plot_class):
+        pane = ttk.Frame(self.notebook)
+        self.notebook.add(pane, text="实验输入规划")
+        self.plan_kind = tk.StringVar(value="多阶跃")
+        self.plan_values = {key: tk.StringVar(value=value) for key, value in
+                            (("duration", "12"), ("dt", "0.02"), ("amplitude", "1"), ("bias", "0"),
+                             ("hold", "0.6"), ("f_start", "0.2"), ("f_end", "5"))}
+        row = ttk.Frame(pane)
+        row.pack(fill="x", pady=(8, 4))
+        ttk.Combobox(row, textvariable=self.plan_kind, state="readonly", width=16,
+                     values=("多阶跃", "伪随机二值", "线性扫频")).pack(side="left", padx=(0, 8))
+        for key, title in (("duration", "时长/s"), ("dt", "采样周期/s"), ("amplitude", "幅值")):
+            ttk.Label(row, text=title).pack(side="left", padx=(0, 4))
+            ttk.Entry(row, textvariable=self.plan_values[key], width=8).pack(side="left", padx=(0, 8))
+        ttk.Button(row, text="更新规划", command=self.generate_plan).pack(side="right")
+        row = ttk.Frame(pane)
+        row.pack(fill="x", pady=(0, 6))
+        for key, title in (("bias", "偏置"), ("hold", "保持/s"), ("f_start", "扫频起点/Hz"), ("f_end", "终点/Hz")):
+            ttk.Label(row, text=title).pack(side="left", padx=(0, 4))
+            ttk.Entry(row, textvariable=self.plan_values[key], width=7).pack(side="left", padx=(0, 8))
+        ttk.Button(row, text="导出输入 CSV", command=self.export_plan).pack(side="right")
+        self.plan_info = tk.StringVar(value="多阶跃和二值输入使用保持时间；线性扫频使用起止频率。幅值为偏置两侧的最大变化量。")
+        self.plan_info_label = ttk.Label(pane, textvariable=self.plan_info, wraplength=970, foreground=self.colors["muted"])
+        self.plan_info_label.pack(fill="x", pady=(0, 6))
+        self.plan_plot = plot_class(pane, "拟施加输入 u（不是测得响应）", "设备输入单位", height=220)
+        self.plan_plot.pack(fill="both", expand=True)
+        self.generate_plan()
+
+    def generate_plan(self):
+        try:
+            kind = {"多阶跃": "multistep", "伪随机二值": "prbs", "线性扫频": "chirp"}[self.plan_kind.get()]
+            params = {key: float(value.get()) for key, value in self.plan_values.items()}
+            candidate = excitation_plan(kind=kind, **params)
+            self.plan_result = candidate
+            self.plan_plot.set_data([("输入规划", self.colors["green"], candidate["t"], candidate["u"], False)])
+            self.plan_info.set(f"{len(candidate['t']):,} 点 · {1/candidate['dt']:.5g} Hz · 输入范围 {min(candidate['u']):.5g}～{max(candidate['u']):.5g}。"
+                               +candidate["description"]+"\n"+candidate["note"])
+            return True
+        except (ValueError, TypeError, OverflowError, KeyError) as exc:
+            self.plan_info.set("规划未更新："+str(exc)+" 下图如有曲线仍是上次已应用规划。")
+            return False
+
+    def export_plan(self):
+        if not self.generate_plan():
+            return False
+        path = filedialog.asksaveasfilename(parent=self, defaultextension=".csv", initialfile="excitation_u.csv",
+                                            filetypes=[("输入规划 CSV", "*.csv")])
+        if not path:
+            return False
+        try:
+            with Path(path).open("w", encoding="utf-8-sig", newline="") as stream:
+                writer = csv.writer(stream)
+                writer.writerow(("t", "u"))
+                writer.writerows(zip(self.plan_result["t"], self.plan_result["u"]))
+            self.status.set("已导出拟施加输入 t/u；在设备端执行后另采真实 y，不会自动发送串口命令。")
+            return True
+        except OSError as exc:
+            self.status.set("输入规划导出失败："+str(exc))
+            return False
+
+    def build_validation(self, plot_class):
+        pane = ttk.Frame(self.notebook)
+        self.notebook.add(pane, text="独立记录复验")
+        bar = ttk.Frame(pane)
+        bar.pack(fill="x", pady=6)
+        ttk.Button(bar, text="导入另一份 CSV", command=self.load_validation_file).pack(side="left")
+        self.validation_open_loop = tk.BooleanVar(value=False)
+        ttk.Checkbutton(bar, text="独立开环/外部激励", variable=self.validation_open_loop,
+                        command=self.clear_validation).pack(side="left", padx=8)
+        self.validation_rate = tk.StringVar(value="0")
+        ttk.Label(bar, text="非一阶初始变化率").pack(side="left")
+        ttk.Entry(bar, textvariable=self.validation_rate, width=7).pack(side="left", padx=5)
+        self.validation_button = ttk.Button(bar, text="仅验证当前模型", command=lambda: self.validate_record(background=True), style="Accent.TButton")
+        self.validation_button.pack(side="right")
+        mapping = ttk.Frame(pane)
+        mapping.pack(fill="x", pady=(0, 6))
+        self.validation_columns = {}
+        self.validation_boxes = []
+        for key, title in (("t", "时间列"), ("u", "实际输入列 u"), ("y", "输出列 y")):
+            ttk.Label(mapping, text=title).pack(side="left", padx=(0, 4))
+            value = self.validation_columns[key] = tk.StringVar(value="")
+            box = ttk.Combobox(mapping, textvariable=value, state="readonly", width=13)
+            box.pack(side="left", padx=(0, 8))
+            box.bind("<<ComboboxSelected>>", lambda event: self.clear_validation())
+            self.validation_boxes.append(box)
+        self.validation_ms = tk.BooleanVar(value=False)
+        ttk.Checkbutton(mapping, text="时间为毫秒", variable=self.validation_ms,
+                        command=self.clear_validation).pack(side="left")
+        self.validation_info = tk.StringVar(value="先完成辨识，再加载另一份真实 t/u/y 记录。此页固定模型参数，不会重新拟合。")
+        self.validation_info_label = ttk.Label(pane, textvariable=self.validation_info, wraplength=970, foreground=self.colors["muted"])
+        self.validation_info_label.pack(fill="x", pady=(0, 5))
+        tabs = self.validation_tabs = CachedNotebook(pane)
+        tabs.pack(fill="both", expand=True)
+        replay, correlations = ttk.Frame(tabs), ttk.Frame(tabs)
+        tabs.add(replay, text="独立回放与剩余误差")
+        tabs.add(correlations, text="相关诊断线索")
+        self.validation_output = plot_class(replay, "独立记录 y 与固定模型回放", "输出单位", include_zero=False, height=180)
+        self.validation_output.pack(fill="both", expand=True, pady=(0, 5))
+        self.validation_residual = plot_class(replay, "独立记录 − 模型回放（首点不计分）", "输出单位", include_zero=False, height=120)
+        self.validation_residual.pack(fill="both", expand=True)
+        self.validation_acf = plot_class(correlations, "自由回放残差自相关（不是创新白噪声检验）", "相关系数", x_name="lag", x_unit="点", height=150)
+        self.validation_acf.pack(fill="both", expand=True, pady=(0, 5))
+        self.validation_cross = plot_class(correlations, "残差与过去输入的相关（闭环仅作线索）", "相关系数", x_name="lag", x_unit="点", height=150)
+        self.validation_cross.pack(fill="both", expand=True)
+        self.validation_rate.trace_add("write", lambda *_: self.clear_validation())
+
+    def clear_validation(self):
+        self._validation_generation += 1
+        self.validation_result = None
+        if not hasattr(self, "validation_info"):
+            return
+        self.validation_info.set("等待固定模型与另一份记录复验；修改模型、列映射或初态后须重新验证。")
+        for plot in (self.validation_output, self.validation_residual, self.validation_acf, self.validation_cross):
+            plot.set_data([])
+
+    def load_validation_file(self, path=None):
+        if path is None:
+            path = filedialog.askopenfilename(parent=self, filetypes=[("独立记录 CSV", "*.csv"), ("所有文件", "*.*")])
+        if not path:
+            return False
+        self.clear_validation()
+        try:
+            headers, rows = read_csv(path)
+            if len(rows) < 30:
+                raise ValueError("独立复验至少需要 30 点。")
+            self._validation_rows, self._validation_path = rows, str(path)
+            for box in self.validation_boxes:
+                box.configure(values=headers)
+            for key, candidates in (("t", ("t", "time_s", "t_ms", "time")), ("u", ("u", "control", "input")),
+                                     ("y", ("y", "signal", "output", "measured_y"))):
+                self.validation_columns[key].set(next((name for name in candidates if name in headers), ""))
+            self.validation_ms.set(self.validation_columns["t"].get() == "t_ms")
+            self.validation_info.set(f"已读取 {Path(path).name} · {len(rows):,} 点；确认时间/实际输入/测量列，再点“仅验证当前模型”。")
+            return True
+        except (OSError, ValueError, UnicodeError) as exc:
+            self._validation_rows = self._validation_path = None
+            self.validation_info.set("独立记录未载入："+str(exc))
+            return False
+
+    def validate_record(self, record=None, background=False):
+        if self._validation_thread is not None:
+            self.status.set("独立复验正在后台回放；请等待本次计算结束。")
+            return False
+        self.clear_validation()
+        if self.result is None:
+            self.validation_info.set("请先运行辨识，再固定该模型进行独立复验。")
+            return False
+        try:
+            if record is None:
+                if not self._validation_rows:
+                    raise ValueError("请导入另一份包含实际 u/y 的 CSV。")
+                columns = {key: value.get() for key, value in self.validation_columns.items()}
+                if any(not name for name in columns.values()):
+                    raise ValueError("请映射时间、实际输入 u 和测量 y 三列。")
+                if len(set(columns.values())) != 3:
+                    raise ValueError("t、u、y 必须映射到不同列，目标 r 或另一传感器轴不能冒充输入。")
+                record = {key: [float(row[column]) for row in self._validation_rows] for key, column in columns.items()}
+                if self.validation_ms.get():
+                    record["t"] = [value/1000 for value in record["t"]]
+            arguments = (copy.deepcopy(self.result), list(record["t"]), list(record["u"]), list(record["y"]))
+            options = {"initial_rate": float(self.validation_rate.get()), "open_loop": self.validation_open_loop.get(),
+                       "training_record": copy.deepcopy(self.fit_data)}
+            name = Path(self._validation_path).name if self._validation_path else "独立记录"
+            if background:
+                generation = self._validation_generation
+                self.validation_button.configure(state="disabled")
+                self.validation_info.set("正在后台用固定模型回放独立记录；修改模型或映射将丢弃迟到结果。")
+                def work():
+                    try:
+                        candidate, error = validate_independent(*arguments, **options), None
+                    except Exception as exc:
+                        candidate, error = None, str(exc)
+                    self._validation_results.put((generation, candidate, error, name))
+                self._validation_thread = threading.Thread(target=work, daemon=True)
+                self._validation_thread.start()
+            else:
+                self.accept_validation(validate_independent(*arguments, **options), name)
+            return True
+        except (ValueError, TypeError, KeyError, OverflowError, IndexError) as exc:
+            self.validation_info.set("独立复验未完成："+str(exc))
+            return False
+
+    def accept_validation(self, result, name):
+        self.validation_result = result
+        r2 = "平台段无有效 R²" if result["r2"] is None else f"R² {result['r2']:.4g}"
+        segments = " / ".join(f"{part['rmse']:.4g}" for part in result["segments"])
+        self.validation_info.set(f"{name} · 固定参数自由回放 RMSE {result['rmse']:.5g} · {r2} · 前/中/后段 RMSE {segments}\n"
+            +"初始输出只取独立记录首点（不计分），初始变化率由设置给定；未再拟合模型。"
+            +(" 开环相关图仅作诊断，自由回放残差不是一步预测创新。" if result["open_loop"] else " 反馈数据的输入可与噪声相关，相关图不作独立性判定。"))
+        if not result["correlation_resolvable"]:
+            self.validation_info.set(self.validation_info.get()+" 剩余近浮点舍入精度，相关系数不解释。")
+        t = result["t"]
+        self.validation_output.set_data([("独立实测", self.colors["orange"], t, result["actual"], True),
+                                         ("固定模型", self.colors["blue"], t, result["predicted"], False)])
+        self.validation_residual.set_data([("剩余误差", self.colors["orange"], t, result["residual"], False)])
+        lag, limit = result["lags"], result["correlation_reference"]
+        bounds = [("约95%参考上界", self.colors["raw"], lag, [limit]*len(lag), True),
+                  ("约95%参考下界", self.colors["raw"], lag, [-limit]*len(lag), True)]
+        self.validation_acf.set_data([("残差自相关", self.colors["blue"], lag, result["autocorrelation"], False)]+bounds)
+        self.validation_cross.set_data([("残差/过去输入", self.colors["purple"], lag, result["input_correlation"], False)]+bounds)
+        self.status.set("独立记录复验完成；模型参数和控制设置保持原值。")
+
     def cancel(self):
         self.invalidate()
         self.cancel_button.configure(state="disabled")
@@ -416,6 +661,7 @@ class IdentificationPanel(ttk.Frame):
 
     def shutdown(self):
         self._closed = True
+        self._validation_generation += 1
         self._generation += 1
         if self._fit_cancel is not None:
             self._fit_cancel.set()

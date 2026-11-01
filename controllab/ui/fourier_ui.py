@@ -11,10 +11,13 @@ from tkinter import filedialog, ttk
 import numpy as np
 
 from controllab.core.fourier_lab import (Component, alias_frequency, decompose, path_reconstruct,
-    path_spectrum, path_vectors, preset_components, preset_path, reconstruct, reconstruct_band,
+    path_spectrum, preset_components, preset_path, reconstruct, reconstruct_band,
     reconstruct_selected, synthesize)
 from controllab.ui.cached_notebook import CachedNotebook
 from controllab.ui.fourier_principle import FourierPrinciple
+from controllab.ui.fourier_synthesis_view import SynthesisAnimation
+from controllab.ui.fourier_path_view import draw_path_view
+from controllab.ui.fourier_filter import FourierFilter
 
 
 class FourierLab(ttk.Frame):
@@ -42,6 +45,10 @@ class FourierLab(ttk.Frame):
         self.message = tk.StringVar()
         self.play_text = tk.StringVar(value="播放")
         self.speed = tk.StringVar(value="0.25")
+        self.timeline_value = tk.DoubleVar(value=0.)
+        self.timeline_note = tk.StringVar()
+        self.path_selected = tk.IntVar(value=0)
+        self.path_show_target = tk.BooleanVar(value=True)
         bar = ttk.Frame(self)
         bar.pack(fill="x", pady=(0, 8))
         ttk.Button(bar, text="← 返回数据处理", command=go_back).pack(side="left")
@@ -49,13 +56,15 @@ class FourierLab(ttk.Frame):
         ttk.Button(bar, text="恢复本实验默认", command=self.reset).pack(side="right")
         ttk.Button(bar, text="导出当前实验 CSV", command=self.export).pack(side="right", padx=6)
         self.source_banner = tk.StringVar(value="尚未读取记录")
-        ttk.Label(self, textvariable=self.source_banner, wraplength=900,
-                  foreground=colors["blue"]).pack(fill="x", pady=(0, 5))
+        self.demo_banner = tk.StringVar()
+        self.source_label = ttk.Label(self, textvariable=self.source_banner, wraplength=900,
+                                      foreground=colors["blue"])
+        self.source_label.pack(fill="x", pady=(0, 5))
         self.tabs = CachedNotebook(self)
         self.tabs.pack(fill="both", expand=True)
         self.panes = {}
         for key, label in (("analysis", "01 实际数据"), ("principle", "02 看懂分解"),
-                           ("synthesis", "03 波形叠加"), ("path", "附加：轮廓描边")):
+                           ("synthesis", "03 波形叠加"), ("filter", "04 滤波实验"), ("path", "附加：轮廓描边")):
             pane = ttk.Frame(self.tabs)
             self.tabs.add(pane, text=label)
             self.panes[key] = pane
@@ -66,17 +75,28 @@ class FourierLab(ttk.Frame):
             lambda: self.load_analysis("recording"), self.known_frequency_example,
             self.apply_component_selection, self.pause_principle, seek=self.seek_principle)
         self.principle.pack(fill="both", expand=True)
+        self.filter_panel = FourierFilter(self.panes["filter"], scroll_class, colors, font,
+            self.get_filter_synthetic, self.get_data, self.filter_example, self.pause, self.seek_animation)
+        self.filter_panel.pack(fill="both", expand=True)
         transport = ttk.Frame(self)
         transport.pack(side="bottom", fill="x", pady=(6, 0), before=self.tabs)
-        self.transport_controls = ttk.Frame(transport)
+        self.timeline = ttk.Frame(transport)
+        ttk.Button(self.timeline, text="回到起点", command=lambda: self.seek_animation(0.)).pack(side="left")
+        self.time_scale = ttk.Scale(self.timeline, variable=self.timeline_value, from_=0., to=1.,
+                                    command=self.seek_animation)
+        self.time_scale.pack(side="left", fill="x", expand=True, padx=8)
+        ttk.Label(self.timeline, textvariable=self.timeline_note, width=24).pack(side="right")
+        transport_row = ttk.Frame(transport)
+        transport_row.pack(fill="x")
+        self.transport_controls = ttk.Frame(transport_row)
         self.transport_controls.pack(side="left")
         self.play_button = ttk.Button(self.transport_controls, textvariable=self.play_text, command=self.toggle_play)
         self.play_button.pack(side="left")
         ttk.Button(self.transport_controls, text="单步", command=self.step).pack(side="left", padx=5)
-        ttk.Label(self.transport_controls, text="动画速度 / 周期每秒").pack(side="left", padx=(8, 4))
+        ttk.Label(self.transport_controls, text="动画速度 / 进度每秒").pack(side="left", padx=(8, 4))
         ttk.Combobox(self.transport_controls, textvariable=self.speed, values=("0.1", "0.25", "0.5", "1"), width=6,
                      state="readonly").pack(side="left")
-        self.message_label = ttk.Label(transport, textvariable=self.message, wraplength=360)
+        self.message_label = ttk.Label(transport_row, textvariable=self.message, wraplength=360)
         self.message_label.pack(side="left", padx=14, fill="x", expand=True)
         self.tabs.bind("<<NotebookTabChanged>>", self._tab_changed, add="+")
         self.bind("<Destroy>", self._destroyed, add="+")
@@ -140,6 +160,7 @@ class FourierLab(ttk.Frame):
         self.wave_name = tk.StringVar(value="方波")
         ttk.Combobox(left, textvariable=self.wave_name, values=("正弦", "方波", "三角波", "锯齿波"), state="readonly").pack(fill="x")
         ttk.Button(left, text="载入波形预设", command=self.apply_wave).pack(fill="x", pady=4)
+        ttk.Button(left, text="入门：2 Hz + 7 Hz", command=self.known_frequency_example).pack(fill="x", pady=2)
         component_box = ttk.Frame(left)
         component_box.pack(fill="x", pady=5)
         self.component_list = ttk.Treeview(component_box, columns=("f", "a", "p"), show="headings", height=3, selectmode="browse")
@@ -165,9 +186,17 @@ class FourierLab(ttk.Frame):
         ttk.Button(left, text="分解这个信号 →", command=lambda: self.load_analysis("synthetic", select=True)).pack(fill="x", pady=3)
         self.synthesis_info = tk.StringVar()
         ttk.Label(left, textvariable=self.synthesis_info, wraplength=245, foreground=self.colors["muted"]).pack(fill="x", pady=8)
-        self.sum_plot = self.plot_class(right, "各分量与叠加结果（余弦约定）", "幅值", height=230, include_zero=False)
+        self.synthesis_display = CachedNotebook(right)
+        self.synthesis_display.pack(fill="both", expand=True)
+        animation, charts = ttk.Frame(self.synthesis_display), ttk.Frame(self.synthesis_display)
+        self.synthesis_animation_pane = animation
+        self.synthesis_display.add(animation, text="动画讲解：旋转 → 投影 → 相加")
+        self.synthesis_display.add(charts, text="曲线与频谱")
+        self.synthesis_animation = SynthesisAnimation(animation, self.colors, self.font, self.seek_animation)
+        self.synthesis_animation.pack(fill="both", expand=True)
+        self.sum_plot = self.plot_class(charts, "各分量与叠加结果（余弦约定）", "幅值", height=230, include_zero=False)
         self.sum_plot.pack(fill="both", expand=True, pady=(0, 7))
-        self.synthesis_views = CachedNotebook(right)
+        self.synthesis_views = CachedNotebook(charts)
         self.synthesis_views.pack(fill="both", expand=True)
         spec, rotor = ttk.Frame(self.synthesis_views), ttk.Frame(self.synthesis_views)
         self.synthesis_views.add(spec, text="频谱")
@@ -188,6 +217,17 @@ class FourierLab(ttk.Frame):
         self._note(left, "点击手绘后，在右侧按住左键画一笔；松开后自动连接首尾。建议画闭合线条。")
         self.circle_count = self._entry(left, "旋转圆数 / 0～64", "16")
         ttk.Button(left, text="更新旋转圆", command=self.update_path, style="Accent.TButton").pack(fill="x", pady=7)
+        shortcuts = ttk.Frame(left)
+        shortcuts.pack(fill="x", pady=3)
+        for count in (1, 4, 16, 64):
+            ttk.Button(shortcuts, text=f"{count}圆", width=4,
+                       command=lambda n=count: self.set_path_count(n)).pack(side="left", padx=1)
+        ttk.Checkbutton(left, text="显示目标轮廓（灰虚线）", variable=self.path_show_target,
+                        command=self.draw_path).pack(fill="x", pady=6)
+        choose = ttk.Frame(left)
+        choose.pack(fill="x", pady=3)
+        ttk.Button(choose, text="← 前一个圆", command=lambda: self.select_path_circle(self.path_selected.get()-1)).pack(side="left")
+        ttk.Button(choose, text="后一个圆 →", command=lambda: self.select_path_circle(self.path_selected.get()+1)).pack(side="right")
         self.path_info = tk.StringVar()
         ttk.Label(left, textvariable=self.path_info, wraplength=245, foreground=self.colors["muted"]).pack(fill="x", pady=8)
         self.path_canvas = tk.Canvas(right, background=self.colors["card"], highlightthickness=1,
@@ -197,7 +237,6 @@ class FourierLab(ttk.Frame):
         self.path_canvas.bind("<ButtonPress-1>", self.stroke_start)
         self.path_canvas.bind("<B1-Motion>", self.stroke_move)
         self.path_canvas.bind("<ButtonRelease-1>", self.stroke_end)
-        ttk.Label(right, text="灰虚线：目标轮廓  ·  蓝实线：重建轮廓  ·  黄点：当前笔尖；直流系数决定整体位置。").pack(fill="x", pady=5)
 
     def _build_analysis(self):
         left, right = self._columns("analysis")
@@ -275,6 +314,17 @@ class FourierLab(ttk.Frame):
         self.calculate_synthesis()
         self.load_analysis("synthetic")
 
+    def get_filter_synthetic(self):
+        if self.synthetic is None:
+            return None
+        t, y = self.synthetic
+        return {"t": t.copy(), "signal": y.copy(), "name": "波形叠加实验（已应用参数）"}
+
+    def filter_example(self):
+        self.known_frequency_example()
+        self.filter_panel.load_source("synthetic")
+        self.tabs.select(self.panes["filter"])
+
     def apply_component_selection(self, indices, remove_mean):
         if self.spectrum is None:
             return
@@ -297,12 +347,17 @@ class FourierLab(ttk.Frame):
     def refresh_components(self):
         self.component_list.delete(*self.component_list.get_children())
         for i, c in enumerate(self.components):
-            self.component_list.insert("", "end", iid=str(i), values=(f"{c.frequency:g}", f"{c.amplitude:.5g}", f"{c.phase:g}"))
+            tag = f"component_{i}"
+            self.component_list.tag_configure(tag, foreground=self.synthesis_animation.color(i))
+            self.component_list.insert("", "end", iid=str(i), tags=(tag,),
+                                       values=(f"{c.frequency:g}", f"{c.amplitude:.5g}", f"{c.phase:g}"))
 
     def select_component(self, event=None):
         selection = self.component_list.selection()
         if selection and int(selection[0]) < len(self.components):
             c = self.components[int(selection[0])]
+            self.synthesis_animation.selected.set(str(int(selection[0])+1))
+            self.synthesis_animation.draw()
             for var, value in ((self.freq, c.frequency), (self.amp, c.amplitude), (self.angle, c.phase)):
                 var.set(f"{value:.10g}")
 
@@ -349,12 +404,15 @@ class FourierLab(ttk.Frame):
             self.synthetic = (t, y)
             self.synth_components = tuple(self.components)
             self.synth_duration = duration
+            self.synthesis_animation.set_data(self.synth_components, duration)
             aliases = [f"{c.frequency:g} → {alias_frequency(c.frequency, fs):g} Hz" for c in self.components if c.frequency >= fs/2]
             warning = "\n采样边界／混叠："+"；".join(aliases[:5])+"。负号表示反向旋转。" if aliases else "\n所有设定频率均低于采样率一半。"
             self.synthesis_info.set(f"{len(t)} 点 · Δf={spectrum['resolution']:.4g} Hz\n频谱来自采样点；灰虚线是连续参考。仅前 8 个分量单独绘线，其余仍参与求和。"+warning)
             self.pause()
             self.phase = 0
             self.draw_rotor()
+            self.update_timeline()
+            self.filter_panel.synthetic_changed()
             if self.source_kind == "synthetic":
                 self.load_analysis("synthetic")
                 self.message.set("叠加与原理联动已同步更新；切到看懂分解观察幅值和相位怎样改变。")
@@ -544,13 +602,39 @@ class FourierLab(ttk.Frame):
             phase = np.arange(513)/512
             rebuilt = path_reconstruct(self.path_spec, count, phase)
             self.path_count, self.path_curve = count, rebuilt
+            self.path_selected.set(min(self.path_selected.get(), max(0, count-1)))
             self.pause()
             self.phase = 0
             rms = np.sqrt(np.mean(abs(rebuilt[:-1]-self.path_spec["points"])**2))
             self.path_info.set(f"512 个等弧长采样点\n{count} 个旋转圆 + 直流位置\n坐标重建 RMS：{rms:.4g}\n\n圆越多通常越接近轮廓。尖角附近可能出现振铃；轨迹闭合后会循环播放。\n\n此处对 x+iy 做复数变换，系数不作单边频谱的翻倍处理。")
             self.draw_path()
+            self.update_timeline()
             self.message.set("轮廓已更新；点击播放观察圆链终点描边。")
         return self.guard(apply)
+
+    def set_path_count(self, count):
+        self.circle_count.set(str(count))
+        self.update_path()
+
+    def select_path_circle(self, index):
+        if hasattr(self, "path_count") and self.path_count:
+            self.path_selected.set(index % self.path_count)
+            self.draw_path()
+
+    def seek_animation(self, progress):
+        self.pause()
+        self.phase = max(0., min(1., float(progress)))
+        self.animate_frame()
+
+    def update_timeline(self):
+        self.timeline_value.set(self.phase)
+        if self.current_tab() == "synthesis" and hasattr(self, "synth_duration"):
+            self.timeline_note.set(f"t = {self.phase*self.synth_duration:.3f} s · {self.phase*100:.1f}%")
+        elif self.current_tab() == "filter" and self.filter_panel.result is not None:
+            t = self.filter_panel.result.t
+            self.timeline_note.set(f"t = {t[min(len(t)-1, int(self.phase*(len(t)-1)))]:.3f} s · {self.phase*100:.1f}%")
+        else:
+            self.timeline_note.set(f"轮廓进度 {self.phase*100:.1f}%")
 
     def enable_drawing(self):
         self.pause()
@@ -592,35 +676,13 @@ class FourierLab(ttk.Frame):
     def draw_path(self):
         if self.path_spec is None or self.draw_mode or not hasattr(self, "path_curve"):
             return
-        canvas = self.path_canvas
-        w, h = canvas.winfo_width(), canvas.winfo_height()
-        if w < 20 or h < 20:
-            return
-        canvas.delete("all")
-        vectors = path_vectors(self.path_spec, self.path_count, self.phase)
-        chain = np.r_[self.path_spec["coeff"][0], self.path_spec["coeff"][0]+np.cumsum(vectors)]
-        # The sum of radii bounds every possible chain position. Keep the camera
-        # fixed during playback, including when a large circle is temporarily far out.
-        middle = self.path_spec["coeff"][0]
-        radius = max(float(np.max(abs(self.path_spec["points"]-middle))), float(np.sum(abs(vectors))), .1)
-        scale = min(w-65, h-65)/(2*radius)
-        center = (w/2-middle.real*scale, h/2+middle.imag*scale)
-        self._canvas_line(canvas, np.r_[self.path_spec["points"], self.path_spec["points"][0]], center, scale,
-                          fill=self.colors["raw"], dash=(5, 4), width=2)
-        self._canvas_line(canvas, self.path_curve, center, scale, fill=self.colors["grid"], width=2)
-        end = max(1, int(self.phase*512)+1)
-        self._canvas_line(canvas, self.path_curve[:end], center, scale, fill=self.colors["blue"], width=3)
-        for start, v in zip(chain[:-1], vectors):
-            x, y, r = center[0]+start.real*scale, center[1]-start.imag*scale, abs(v)*scale
-            if r >= 1:
-                canvas.create_oval(x-r, y-r, x+r, y+r, outline=self.colors["line"])
-        self._canvas_line(canvas, chain, center, scale, fill=self.colors["ink"], width=1.5)
-        x, y = center[0]+chain[-1].real*scale, center[1]-chain[-1].imag*scale
-        canvas.create_oval(x-5, y-5, x+5, y+5, fill=self.colors["accent"], outline=self.colors["ink"])
-        canvas.create_text(14, 15, anchor="nw", text=f"旋转进度 {self.phase*100:.1f}% · {self.path_count} 个圆", fill=self.colors["ink"])
+        draw_path_view(self)
 
     def draw_rotor(self):
         if self.synthetic is None:
+            return
+        self.synthesis_animation.set_progress(self.phase)
+        if self.synthesis_display.select() == str(self.synthesis_animation_pane):
             return
         canvas = self.rotor
         w, h = canvas.winfo_width(), canvas.winfo_height()
@@ -658,6 +720,19 @@ class FourierLab(ttk.Frame):
     def _tab_changed(self, event=None):
         self.pause()
         mode = self.current_tab()
+        self.filter_panel.set_active(self.active and mode == "filter")
+        if mode in ("synthesis", "path", "filter"):
+            self.timeline.pack(fill="x", pady=(0, 5), before=self.transport_controls.master)
+            self.demo_banner.set("教学合成信号：可自定义频率、振幅和相位；动画为连续参考。" if mode == "synthesis"
+                                 else "旋转圆绘图：对二维轮廓 x + iy 分解；黄色笔尖画出各向量相加的轨迹。")
+            self.source_label.configure(textvariable=self.demo_banner)
+            if mode == "filter":
+                self.source_label.configure(textvariable=self.filter_panel.source_note)
+        else:
+            self.timeline.pack_forget()
+            self.source_label.configure(textvariable=self.source_banner)
+        self.update_timeline()
+        self.animate_frame()
         self.play_button.configure(state="disabled" if mode == "analysis" else "normal")
         if mode == "analysis":
             self.transport_controls.pack_forget()
@@ -665,12 +740,16 @@ class FourierLab(ttk.Frame):
         else:
             self.transport_controls.pack(side="left", before=self.message_label)
             self.message_label.configure(wraplength=360)
-        self.message.set({"synthesis": "选择分量后修改；左侧设置可滚动。切到旋转向量可播放观察输出。",
-                          "path": "调整圆数并更新，再播放或单步观察；也可在画布手绘。",
+        self.message.set({"synthesis": "点击播放或拖动时间：同色分量在同一时刻相加，圆链末端与输出点等高。",
+                          "path": "点击播放或拖动进度；选择一个圆看它的半径、频率与相位。",
+                          "filter": "在频谱放置或拖动截止/中心频率；播放和时间线可核对输入与实际滤波输出。",
                           "principle": "① 选频率 → ② 输入乘参考波并求平均 → ③ 逐项叠加还原。拖动时间线，核对同一个采样点。",
                           "analysis": "载入信号，改变保留频率数；点击频率表可查看单个分量。"}[mode])
 
     def toggle_play(self):
+        if self.current_tab() == "filter" and self.filter_panel.result is None:
+            self.message.set("先读取有效叠加信号或实际记录，再播放滤波对照。")
+            return
         if self.current_tab() == "principle" and self.principle.spectrum is None:
             self.message.set("先读取有效记录或选择已知频率对照，再播放。")
             return
@@ -695,7 +774,9 @@ class FourierLab(ttk.Frame):
             self.phase = (self.phase+delta) % 1
         self.last_tick = now
         self.animate_frame()
-        self.job = self.after(33, self.tick)
+        # Include painting in the frame budget instead of adding its duration
+        # to every 33 ms interval, which makes a detailed canvas visibly slower.
+        self.job = self.after(max(1, 33-int((time.monotonic()-now)*1000)), self.tick)
 
     def step(self):
         self.pause()
@@ -710,11 +791,14 @@ class FourierLab(ttk.Frame):
         self.animate_frame()
 
     def animate_frame(self):
+        self.update_timeline()
         mode = self.current_tab()
         if mode == "path":
             self.draw_path()
         elif mode == "principle":
             self.principle.set_progress(self.phase)
+        elif mode == "filter":
+            self.filter_panel.set_progress(self.phase)
         else:
             self.draw_rotor()
 
@@ -727,6 +811,7 @@ class FourierLab(ttk.Frame):
 
     def set_active(self, active):
         self.active = active
+        self.filter_panel.set_active(active and self.current_tab() == "filter")
         if not active:
             self.pause()
 
@@ -740,9 +825,14 @@ class FourierLab(ttk.Frame):
         self.duration.set("2")
         self.shape_name.set("心形")
         self.circle_count.set("16")
+        self.path_selected.set(0)
+        self.path_show_target.set(True)
+        self.synthesis_animation.selected.set("1")
+        self.synthesis_animation.reference.set(True)
         self.speed.set("0.25")
         self.apply_wave()
         self.apply_shape()
+        self.filter_panel.reset()
         self.load_analysis("recording")
         self.message.set("傅里叶实验已恢复默认；数据处理中的记录保持原样。")
 
@@ -750,6 +840,12 @@ class FourierLab(ttk.Frame):
         if self.current_tab() in ("analysis", "principle") and self.spectrum is None:
             self.message.set("没有可导出的分解记录，请先读取数据。")
             return
+        if self.current_tab() == "filter":
+            try:
+                self.filter_panel.export_rows()
+            except ValueError as exc:
+                self.message.set(str(exc))
+                return
         path = filedialog.asksaveasfilename(parent=self, title="导出当前傅里叶实验", defaultextension=".csv", filetypes=[("CSV", "*.csv")])
         if not path:
             return
@@ -768,6 +864,9 @@ class FourierLab(ttk.Frame):
                 elif mode == "analysis":
                     writer.writerow(("t", "y", "reconstructed"))
                     writer.writerows(zip(self.spectrum["t"], self.spectrum["signal"], self.reconstructed))
+                elif mode == "filter":
+                    writer.writerow(("t", "input", "filtered"))
+                    writer.writerows(self.filter_panel.export_rows())
                 else:
                     writer.writerow(("t", "y"))
                     writer.writerows(zip(*self.synthetic))
@@ -778,6 +877,7 @@ class FourierLab(ttk.Frame):
     def shutdown(self):
         self.pause()
         self.principle.shutdown()
+        self.filter_panel.shutdown()
         self.dead = True
 
     def _destroyed(self, event):
