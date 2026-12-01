@@ -10,6 +10,8 @@ import tkinter as tk
 from dataclasses import asdict
 from pathlib import Path
 from tkinter import filedialog, ttk
+
+from controllab.ui.parameter_slider import NumericInput, SliderRange
 from controllab.ui.cached_notebook import CachedNotebook
 
 from controllab.core.control_core import Config, SimulationCancelled, MODELS, CONTROLLERS
@@ -53,9 +55,10 @@ class ReviewPanel(ttk.Frame):
         ttk.Label(top, textvariable=self.config_note, style="Muted.TLabel", wraplength=1000).pack(fill="x", pady=(6, 8))
         settings = ttk.Frame(top, style="Card.TFrame")
         settings.pack(fill="x")
-        for label, variable, width in (("输出原点 y₀", self.offset, 10), ("初始变化率（可留空）", self.initial_rate, 10)):
+        for label, variable in (("输出原点 y₀", self.offset), ("初始变化率（可留空）", self.initial_rate)):
             ttk.Label(settings, text=label, style="Card.TLabel").pack(side="left", padx=(0, 6))
-            ttk.Entry(settings, textvariable=variable, width=width, justify="right").pack(side="left", padx=(0, 18))
+            NumericInput(settings, variable, SliderRange(-10000, 10000, bend=.1), width=10).pack(
+                side="left", padx=(0, 18))
         ttk.Label(settings, text="微调目标", style="Card.TLabel").pack(side="left", padx=(0, 6))
         ttk.Combobox(settings, textvariable=self.goal, values=list(self.GOALS.values()), width=12, state="readonly").pack(side="left")
         actions = ttk.Frame(self)
@@ -147,7 +150,8 @@ class ReviewPanel(ttk.Frame):
         self.table.delete(*self.table.get_children())
         self.detail_note.set("")
         for plot in (self.output_plot, self.control_plot, self.error_plot):
-            plot.set_data([])
+            if plot.series:
+                plot.set_data([])
         self.progress_note.set(reason)
 
     def set_recording(self, dataset):

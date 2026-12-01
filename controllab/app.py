@@ -15,13 +15,15 @@ from controllab.core.control_core import (Config, CONTROLLERS, MODELS, OBSERVERS
                           metrics, simulate, SimulationCancelled)
 from controllab.ui.signal_lab import SignalLab, PARAMETERS
 from controllab.ui.plot_widget import Plot
-from controllab.ui.cached_notebook import CachedNotebook
+from controllab.ui.loading import LoadingProgress
+from controllab.ui.page_viewport import WorkspaceViewport
 from controllab.ui.debug_ui import DebugPanel
 from controllab.ui.identification_ui import IdentificationPanel
 from controllab.io.experiment_state import load_project, save_project, validate_project
 from controllab.core.data_analysis import ALGORITHMS, process_signal
 from controllab.ui.design_theme import PALETTE, MONO, apply_styles
-from controllab.core.parameter_adjust import adjust_numeric_text, validate_numeric_step
+from controllab.core.parameter_adjust import validate_numeric_step
+from controllab.ui.control_settings import ControlSettings, FIELD_STEPS
 from controllab.ui.usage_guide import GuidancePanel
 from controllab.ui.tuning_ui import TuningPanel
 from controllab.ui.review_ui import ReviewPanel
@@ -37,27 +39,18 @@ COLORS = PALETTE
 FONT = "Microsoft YaHei UI"
 
 
+PAGE_GUIDE = {"signal": ("数据处理", "对照原始与处理后波形，检查噪声与时序，再送入建模辨识。", "02 / DATA PROCESSING"),
+    "data": ("建模辨识", "先看电机方程，从开环阶跃或实测频响建立模型，用新记录复验。", "03 / SYSTEM IDENTIFICATION"),
+    "sim": ("控制调试", "确认辨识得到的模型与控制器，仿真通过后登记实机设置。", "04 / CONTROL DEBUGGING"),
+    "debug": ("采集验证", "USB / 蓝牙 COM 采集或导入记录，先检查数据协议、丢帧与时间。", "01 / ACQUISITION & VALIDATION"),
+    "review": ("实测复盘", "导入实际调控数据，对比仿真，再计算微调建议并进入下一轮验证。", "05 / RESPONSE REVIEW"),
+    "help": ("使用说明", "选择要做的事，直接点操作卡片；状态会跟随当前实验更新。", "06 / INTERACTIVE GUIDANCE")}
+
+
 def model_signature(config):
     shape = {"first": (config.tau,), "second": (config.wn, config.zeta),
              "position": (config.tau,), "double": ()}[config.model]
     return (config.model, config.gain, *shape, config.delay, config.dt)
-
-FIELD_STEPS = {"gain":"0.1", "tau":"0.01", "wn":"0.5", "zeta":"0.05", "kp":"0.1", "ki":"0.1",
-               "kd":"0.01", "tf":"0.005", "limit":"0.1", "inner_kp":"0.1", "inner_ki":"0.1",
-               "rate_limit":"0.1", "qy":"1", "qv":"0.1", "effort":"0.05", "horizon":"1", "smoothness":"0.05",
-               "observer_pole_factor":"0.1", "observer_q":"0.00001", "observer_r":"0.001",
-               "target":"0.1", "frequency":"0.1", "dt":"0.001", "duration":"0.5", "delay":"0.01", "noise":"0.01",
-               "disturbance":"0.1", "disturb_at":"0.1", "b":"0.05", "c":"0.05", "integral_separation":"0.1",
-               "measurement_tf":"0.005", "measurement_quantum":"0.001"}
-FIELD_BOUNDS = {"gain":(.001,100),"tau":(.0001,100),"wn":(.01,100),"zeta":(0,5),"dt":(.0001,.2),
-                "duration":(.1,120),"tf":(0,10),"frequency":(.01,100),"limit":(.001,10000),"noise":(0,100),
-                "delay":(0,10),"rate_limit":(.001,10000),"disturb_at":(0,120),"qy":(.001,10000),"qv":(0,10000),
-                "effort":(.0001,10000),"smoothness":(0,10000),"horizon":(2,60),"target":(-10000,10000),
-                "observer_pole_factor":(1.5,8),"observer_q":(1e-9,1),"observer_r":(1e-9,1e6),
-                "disturbance":(-10000,10000),"kp":(0,10000),"ki":(0,10000),"kd":(0,10000),
-                "inner_kp":(0,10000),"inner_ki":(0,10000),"b":(0,1),"c":(0,1),
-                "integral_separation":(0,1e6), "measurement_tf":(0,10), "measurement_quantum":(0,10000)}
-
 
 class ScrollPanel(ttk.Frame):
     def __init__(self, parent):
@@ -109,12 +102,6 @@ class App(tk.Tk):
         self._tuning_undo = None
         self._reset_undo = None
         self._raw_import_health_record = None
-        self.variables = {}
-        self.entries = {}
-        self.combos = {}
-        self.field_labels = {}
-        self.field_frames = {}
-        self.field_steps, self.field_adjusters, self.step_entries = {}, {}, {}
         self.status = tk.StringVar(value="准备就绪")
         self.auto = tk.BooleanVar(value=True)
         self.styles()
@@ -130,7 +117,6 @@ class App(tk.Tk):
         intake.pack(fill="x", pady=(0, 8))
         ttk.Button(intake, text="导入已有采集记录", command=lambda: self.guide_action("import_data")).pack(side="left")
         ttk.Button(intake, text="采样 / 时序体检", command=self.open_capture_health).pack(side="left", padx=8)
-        ttk.Button(intake, text="下一步：数据处理", command=lambda: self.show_page("signal")).pack(side="right")
         self.debug_panel = DebugPanel(self.pages["debug"], Plot, COLORS, FONT, self.status, self.receive_recording, get_analysis_target=lambda: self.signal_lab.dataset)
         self.debug_panel.pack(fill="both", expand=True)
         self.review_panel = ReviewPanel(self.pages["review"], Plot, COLORS, FONT, self.status,
@@ -169,21 +155,23 @@ class App(tk.Tk):
         emblem.pack(anchor="w",padx=24,pady=(28,12))
         emblem.create_polygon(0,0,76,0,76,39,63,52,0,52,fill=COLORS["accent"],outline="")
         emblem.create_text(37,26,text="C / L",font=(MONO,21,"bold"),fill=COLORS["ink"])
-        emblem.create_line(93,0,93,52,fill=COLORS["focus"])
-        emblem.create_text(108,13,text="LAB",anchor="w",font=(MONO,9),fill=COLORS["nav_muted"])
-        emblem.create_text(108,37,text="01",anchor="w",font=(MONO,18,"bold"),fill=COLORS["card"])
         tk.Label(sidebar, text="经典控制实验室", bg=COLORS["nav"], fg="white", font=(FONT, 13, "bold")).pack(anchor="w", padx=24)
-        tk.Label(sidebar, text="CONTROL / ANALYSIS", bg=COLORS["nav"], fg=COLORS["nav_muted"], font=(MONO, 9)).pack(anchor="w", padx=24, pady=(6, 20))
-        tk.Frame(sidebar,bg=COLORS["focus"],height=1).pack(fill="x",padx=24,pady=(0,20))
+        tk.Frame(sidebar, bg=COLORS["focus"], height=1).pack(fill="x", padx=24, pady=(16, 15))
+        tk.Label(sidebar, text="工程流程", bg=COLORS["nav"], fg=COLORS["nav_muted"],
+                 font=(FONT, 9)).pack(anchor="w", padx=24, pady=(0, 3))
         self.nav_buttons = {}
         for key, label in (("debug", "01   采集验证"), ("signal", "02   数据处理"), ("data", "03   建模辨识"),
-                           ("sim", "04   控制调试"), ("review", "05   实测复盘"), ("help", "06   使用说明")):
-            button = tk.Button(sidebar, text=label, command=lambda k=key: self.show_page(k), bg=COLORS["nav"], fg=COLORS["nav_muted"],
+                           ("sim", "04   控制调试"), ("review", "05   实测复盘"), ("help", "使用说明")):
+            if key == "help":
+                tk.Label(sidebar, text="学习与参考", bg=COLORS["nav"], fg=COLORS["nav_muted"],
+                         font=(FONT, 9)).pack(anchor="w", padx=24, pady=(14, 3))
+                ttk.Button(sidebar, text="现代控制实验", command=self.open_modern_lab).pack(fill="x", padx=18, pady=3)
+            button = tk.Button(sidebar, text=label, command=lambda k=key: self.navigate_page(k), bg=COLORS["nav"], fg=COLORS["nav_muted"],
                                activebackground=COLORS["accent"], activeforeground=COLORS["ink"], relief="flat", bd=0, anchor="w",
-                               highlightthickness=1,highlightbackground=COLORS["nav"],highlightcolor=COLORS["accent"],padx=18,pady=14,cursor="hand2")
+                               highlightthickness=1, highlightbackground=COLORS["nav"], highlightcolor=COLORS["accent"],
+                               padx=18, pady=12, cursor="hand2")
             button.pack(fill="x", padx=12, pady=3)
             self.nav_buttons[key] = button
-        tk.Label(sidebar, text="LOCAL / 本地运行\n\n模型 · 反馈 · 验证", justify="left", bg=COLORS["nav"], fg=COLORS["nav_muted"], font=(FONT, 9)).pack(side="bottom", anchor="w", padx=24, pady=28)
         body = ttk.Frame(self, padding=(24, 20, 24, 10))
         body.pack(side="left", fill="both", expand=True)
         header = ttk.Frame(body)
@@ -200,9 +188,13 @@ class App(tk.Tk):
         titles.bind("<Configure>", lambda event: self.page_subtitle.configure(wraplength=max(220, event.width-10)))
         header_tools = ttk.Frame(header)
         header_tools.grid(row=0, column=1, sticky="e", padx=(12, 0))
-        ttk.Button(header_tools, text="保存实验", style="Accent.TButton",command=self.save_experiment).pack(side="right", padx=(8, 0))
-        ttk.Button(header_tools, text="打开实验", command=self.open_experiment).pack(side="right")
-        ttk.Button(header_tools, text="怎么使用 F1", command=self.show_usage).pack(side="right", padx=(0, 8))
+        file_button = ttk.Menubutton(header_tools, text="实验文件")
+        file_button.pack(side="right", padx=(8, 0))
+        self.project_menu = tk.Menu(file_button, tearoff=False)
+        self.project_menu.add_command(label="打开实验", command=self.open_experiment)
+        self.project_menu.add_command(label="保存实验", command=self.save_experiment)
+        file_button.configure(menu=self.project_menu)
+        ttk.Button(header_tools, text="使用说明 F1", command=self.show_usage).pack(side="right")
         reset_button = ttk.Menubutton(sidebar, text="恢复默认")
         reset_button.pack(side="bottom", fill="x", padx=18, pady=(0, 4))
         self.reset_menu = tk.Menu(reset_button, tearoff=False)
@@ -215,13 +207,9 @@ class App(tk.Tk):
         rule.pack_propagate(False)
         rule.pack(fill="x",pady=(0,14))
         tk.Frame(rule,width=90,bg=COLORS["accent"]).pack(side="left",fill="y")
-        self.host = ttk.Frame(body)
+        self.host = WorkspaceViewport(body, self.nav_buttons)
         self.host.pack(fill="both", expand=True)
-        self.host.rowconfigure(0, weight=1)
-        self.host.columnconfigure(0, weight=1)
-        self.pages = {key: ttk.Frame(self.host) for key in self.nav_buttons}
-        for page in self.pages.values():
-            page.grid(row=0, column=0, sticky="nsew")
+        self.pages = self.host.pages
         statusbar=tk.Frame(body,bg=COLORS["nav"])
         statusbar.pack(side="bottom",fill="x",pady=(12,0),before=self.host)
         self.statusbar=statusbar
@@ -240,6 +228,10 @@ class App(tk.Tk):
         if self._sim_generation == 0 and not self._closed:
             self.run(background=True, quiet=True)
 
+    def navigate_page(self, key):
+        if not self._closed and (key != self.current_page or self.host.busy):
+            self.host.navigate(PAGE_GUIDE[key][0], lambda: self.show_page(key))
+
     def show_page(self, key):
         previous = getattr(self, "current_page", None)
         if previous == key:
@@ -247,80 +239,22 @@ class App(tk.Tk):
         if key != "help":
             self._usage_page = key
         self.current_page = key
+        if previous == "sim":
+            self.simulation_progress.finish()
+        if key == "sim" and self._sim_thread is not None and not self._sim_cancel.is_set():
+            self.simulation_progress.begin()
+        if hasattr(self, "debug_panel"):
+            self.debug_panel.page_visible = key == "debug"
         if hasattr(self, "signal_lab"):
             self.signal_lab.fourier_page_visible(key == "signal")
-        names = {"signal": ("数据处理", "对照原始与处理后波形，检查噪声与时序，再送入建模辨识。", "02 / DATA PROCESSING"),
-                 "data": ("建模辨识", "自动比较常用模型，核对验证误差，一键应用模型和建议控制器。", "03 / SYSTEM IDENTIFICATION"),
-                 "sim": ("控制调试", "确认辨识得到的模型与控制器，仿真通过后登记实机设置。", "04 / CONTROL DEBUGGING"),
-                 "debug": ("采集验证", "USB / 蓝牙 COM 采集或导入记录，先检查数据协议、丢帧与时间。", "01 / ACQUISITION & VALIDATION"),
-                 "review": ("实测复盘", "导入实际调控数据，对比仿真，再计算微调建议并进入下一轮验证。", "05 / RESPONSE REVIEW"),
-                 "help": ("使用说明", "选择要做的事，直接点操作卡片；状态会跟随当前实验更新。", "06 / INTERACTIVE GUIDANCE")}
-        self.page_title.configure(text=names[key][0])
-        self.page_subtitle.configure(text=names[key][1])
-        self.page_kicker.configure(text=names[key][2])
+        name, subtitle, kicker = PAGE_GUIDE[key]
+        self.page_title.configure(text=name)
+        self.page_subtitle.configure(text=subtitle)
+        self.page_kicker.configure(text=kicker)
         if previous is not None:
             self.nav_buttons[previous].configure(bg=COLORS["nav"], fg=COLORS["nav_muted"])
         self.nav_buttons[key].configure(bg=COLORS["accent"], fg=COLORS["ink"])
-        self.pages[key].tkraise()
-
-    def section(self, parent, title, subtitle=None):
-        header=ttk.Frame(parent,style="Card.TFrame")
-        header.pack(fill="x",pady=(16,8))
-        tk.Frame(header,width=4,bg=COLORS["accent"]).pack(side="left",fill="y",padx=(0,8))
-        ttk.Label(header, text=title, style="Card.TLabel", font=(FONT, 11, "bold")).pack(side="left")
-        if subtitle:
-            ttk.Label(parent, text=subtitle, style="Muted.TLabel", wraplength=250).pack(anchor="w", pady=(0, 8))
-
-    def field(self, parent, key, label):
-        frame = ttk.Frame(parent, style="Card.TFrame")
-        self.field_frames[key] = frame
-        frame.pack(fill="x", pady=5)
-        caption = ttk.Frame(frame, style="Card.TFrame")
-        caption.pack(fill="x", pady=(0, 3))
-        name = ttk.Label(caption, text=label, style="Card.TLabel", font=(FONT, 9))
-        name.pack(side="left")
-        self.field_labels[key] = name
-        step = tk.StringVar(value=FIELD_STEPS[key])
-        self.field_steps[key] = step
-        step_entry = ttk.Entry(caption, textvariable=step, width=7, justify="right")
-        step_entry.pack(side="right")
-        step_entry.bind("<FocusIn>", lambda event: self.status.set("步进决定每次 − / + 改变多少；先填正数，再点按钮。整数参数使用整数步进。"))
-        self.step_entries[key] = step_entry
-        ttk.Label(caption, text="步进", style="Muted.TLabel").pack(side="right", padx=(3, 4))
-        editor = ttk.Frame(frame, style="Card.TFrame")
-        editor.pack(fill="x")
-        var = tk.StringVar()
-        self.variables[key] = var
-        minus = ttk.Button(editor, text="−", width=2, command=lambda: self.adjust_field(key, -1))
-        minus.pack(side="left")
-        plus = ttk.Button(editor, text="+", width=2, command=lambda: self.adjust_field(key, 1))
-        plus.pack(side="right")
-        self.field_adjusters[key] = (minus, plus)
-        entry = ttk.Entry(editor, textvariable=var, width=11, justify="right")
-        self.entries[key] = entry
-        entry.pack(side="left", fill="x", expand=True, padx=5)
-        entry.bind("<KeyRelease>", lambda e: self.schedule())
-        entry.bind("<Return>", lambda e: self.run(background=True))
-        entry.bind("<Up>", lambda e: self.step_key(key, 1))
-        entry.bind("<Down>", lambda e: self.step_key(key, -1))
-
-    def step_key(self, key, direction):
-        self.adjust_field(key, direction)
-        return "break"
-
-    def adjust_field(self, key, direction):
-        if str(self.entries[key].cget("state")) == "disabled":
-            return False
-        try:
-            lower, upper = FIELD_BOUNDS[key]
-            value = adjust_numeric_text(self.variables[key].get(), self.field_steps[key].get(), direction,
-                                        minimum=lower, maximum=upper, integer=key == "horizon")
-        except ValueError as exc:
-            self.status.set(str(exc))
-            return False
-        self.variables[key].set(value)
-        self.schedule()
-        return True
+        self.host.show(key)
 
     @staticmethod
     def clean_step_preferences(data):
@@ -446,7 +380,8 @@ class App(tk.Tk):
     def poll_usage(self):
         if self._closed:
             return
-        self.usage_guide.update_context(getattr(self, "_usage_page", "signal"), self.usage_context())
+        if self.current_page == "help":
+            self.usage_guide.update_context(self._usage_page, self.usage_context())
         self._usage_poll_id = self.after(350, self.poll_usage)
 
     def show_usage(self):
@@ -562,33 +497,30 @@ class App(tk.Tk):
         self.show_page("sim")
         return True
 
-    def combo(self, parent, key, label, choices):
-        ttk.Label(parent, text=label, style="Card.TLabel").pack(anchor="w", pady=(7, 4))
-        var = tk.StringVar()
-        self.variables[key] = var
-        box = ttk.Combobox(parent, values=list(choices.values()), textvariable=var, state="readonly")
-        box.pack(fill="x", pady=(0, 5))
-        box.bind("<<ComboboxSelected>>", lambda e: self.selection_changed(key))
-        self.combos[key] = box
-        return box
-
     def build_simulation(self):
         page = self.pages["sim"]
         bar = ttk.Frame(page)
         bar.pack(fill="x", pady=(0, 12))
         self.preset = tk.StringVar(value=next(iter(PRESETS)))
-        ttk.Label(bar,text="实验方案",font=(FONT,9),foreground=COLORS["muted"]).pack(side="left",padx=(0,10))
-        ttk.Combobox(bar, values=list(PRESETS), textvariable=self.preset, state="readonly", width=32).pack(side="left")
-        ttk.Button(bar, text="应用示例", command=self.apply_preset).pack(side="left", padx=8)
-        parameter_button = ttk.Menubutton(bar, text="控制参数")
-        parameter_button.pack(side="left")
-        parameter_menu = tk.Menu(parameter_button, tearoff=False)
-        parameter_menu.add_command(label="载入控制参数", command=self.load_config)
-        parameter_menu.add_command(label="保存控制参数", command=self.save_config)
-        parameter_button.configure(menu=parameter_menu)
-        self.parameter_menu = parameter_menu
-        ttk.Button(bar, text="登记实机参数 → 复盘", command=self.register_deployed_config).pack(side="right")
-        self.control_tabs = CachedNotebook(page)
+        preset_button = ttk.Menubutton(bar, text="实验方案")
+        preset_button.pack(side="left")
+        presets = tk.Menu(preset_button, tearoff=False)
+        for name in PRESETS:
+            presets.add_command(label=name, command=lambda selected=name: self.apply_preset(selected))
+        preset_button.configure(menu=presets)
+        toolbox = ttk.Menubutton(bar, text="实验工具")
+        toolbox.pack(side="right")
+        self.tools_menu = tk.Menu(toolbox, tearoff=False)
+        self.tools_menu.add_command(label="现代控制实验", command=self.open_modern_lab)
+        self.tools_menu.add_command(label="PID 分项诊断", command=self.open_pid_inspector)
+        self.tools_menu.add_separator()
+        self.parameter_menu = tk.Menu(self.tools_menu, tearoff=False)
+        self.parameter_menu.add_command(label="载入控制参数", command=self.load_config)
+        self.parameter_menu.add_command(label="保存控制参数", command=self.save_config)
+        self.tools_menu.add_cascade(label="控制参数文件", menu=self.parameter_menu)
+        self.tools_menu.add_command(label="登记实机参数到复盘", command=self.register_deployed_config)
+        toolbox.configure(menu=self.tools_menu)
+        self.control_tabs = ttk.Notebook(page)
         self.control_tabs.pack(fill="both", expand=True)
         self.manual_page, self.tuning_page = ttk.Frame(self.control_tabs), ttk.Frame(self.control_tabs)
         self.control_tabs.add(self.manual_page, text="手动调试与对照")
@@ -598,65 +530,17 @@ class App(tk.Tk):
         left = ttk.Frame(content, style="Panel.TFrame", width=308)
         left.pack(side="left", fill="y", padx=(0, 16))
         left.pack_propagate(False)
-        scroll = ScrollPanel(left)
-        scroll.pack(fill="both", expand=True)
-        settings = scroll.inner
-        self.section(settings, "对象模型")
-        self.combo(settings, "model", "连续时间模型", MODELS)
-        self.formula = ttk.Label(settings, text="", style="Muted.TLabel", wraplength=250)
-        self.formula.pack(anchor="w", pady=(3, 8))
-        for key, label in (("gain", "对象增益 K"), ("tau", "时间常数 τ / s"), ("wn", "自然频率 ωn / rad·s⁻¹"), ("zeta", "阻尼比 ζ")):
-            self.field(settings, key, label)
-        self.section(settings, "控制器")
-        self.combo(settings, "controller", "控制方法", CONTROLLERS)
-        self.controller_help = ttk.Label(settings, text="", style="Muted.TLabel", wraplength=250)
-        self.controller_help.pack(anchor="w", pady=(4, 8))
-        self.weight_panel = ttk.Frame(settings, style="Card.TFrame")
-        self.weight_panel.pack(fill="x")
-        for key, label in (("qy", "输出偏差权重 Qy"), ("qv", "变化率权重 Qv"), ("effort", "输入代价 R"),
-                           ("horizon", "预测步数 N"), ("smoothness", "指令变化代价 Δu")):
-            self.field(self.weight_panel, key, label)
-        # 速度估计只属于 LQR / MPC；PID 与串级时整个面板隐藏。
-        self.observer_panel = ttk.Frame(settings, style="Card.TFrame")
-        self.observer_box = self.combo(self.observer_panel, "observer", "速度估计", OBSERVERS)
-        self.field(self.observer_panel, "observer_pole_factor", "观测器极点倍数")
-        self.field(self.observer_panel, "observer_q", "Kalman Q / 过程方差")
-        self.field(self.observer_panel, "observer_r", "Kalman R / 测量方差")
-        self.observer_help = ttk.Label(
-            self.observer_panel,
-            text="速度估计：观测器只读取测量输出 y 与控制量 u，不弥补未建模动态；"
-                 "Kalman 的 Q/R 是噪声方差，需按实测噪声标定。默认“理想速度”只用于仿真对照。",
-            style="Muted.TLabel", wraplength=250)
-        self.observer_help.pack(anchor="w", pady=(4, 8))
-        self.observer_panel.pack_forget()
-        self.pid_panel = ttk.Frame(settings, style="Card.TFrame")
-        self.pid_panel.pack(fill="x")
-        for key, label in (("kp", "比例 Kp"), ("ki", "积分 Ki / s⁻¹"), ("kd", "微分 Kd / s"), ("tf", "微分滤波 Tf / s"),
-                           ("b", "P 通路设定值权重 b"), ("c", "D 通路设定值权重 c"),
-                           ("integral_separation", "积分分离阈值 ε")):
-            self.field(self.pid_panel, key, label)
-        self.field(settings, "limit", "输出限幅 ±U")
-        self.pid_options = ttk.Frame(settings, style="Card.TFrame")
-        self.pid_options.pack(fill="x")
-        for key, label in (("antiwindup", "条件积分抗饱和"), ("cascade", "启用位置／速度串级")):
-            self.variables[key] = tk.BooleanVar()
-            ttk.Checkbutton(self.pid_options, text=label, variable=self.variables[key], command=self.cascade_changed if key == "cascade" else self.schedule).pack(anchor="w", pady=5)
-        self.inner_panel = ttk.Frame(settings, style="Card.TFrame")
-        self.inner_panel.pack(fill="x")
-        for key, label in (("inner_kp", "内环 Kp"), ("inner_ki", "内环 Ki / s⁻¹"), ("rate_limit", "外环限幅 ±速度")):
-            self.field(self.inner_panel, key, label)
-        self.section(settings, "实验条件")
-        self.combo(settings, "signal", "目标信号", SIGNALS)
-        for key, label in (("target", "目标幅值"), ("frequency", "信号频率 / Hz"), ("dt", "采样周期 Ts / s"),
-                           ("duration", "实验时长 / s"), ("delay", "执行时延 / s"), ("noise", "测量噪声 σ"),
-                           ("disturbance", "对象输入扰动"), ("disturb_at", "扰动时刻 / s")):
-            self.field(settings, key, label)
-        self.section(settings, "测量反馈链")
-        self.field(settings, "measurement_tf", "完整测量低通 τ / s（0旁路）")
-        self.field(settings, "measurement_quantum", "测量量化步长（0关闭）")
-        ttk.Label(settings, text="完整测量滤波会改变反馈延迟与稳定裕度；与仅作用于微分支路的 Tf 不同。", style="Muted.TLabel", wraplength=250).pack(fill="x")
-        ttk.Checkbutton(settings, text="参数修改后自动计算", variable=self.auto).pack(anchor="w", pady=(16, 8))
-        ttk.Label(settings, text="量纲采用归一化单位；噪声种子固定，便于比较。", style="Muted.TLabel", wraplength=250).pack(anchor="w", pady=(0, 14))
+        self.editor = ControlSettings(left, ScrollPanel, self.status, self.schedule,
+                                      lambda: self.run(background=True), self.control_method_changed, self.auto)
+        self.editor.pack(fill="both", expand=True)
+        # Existing integrations use these widget/variable handles. The editor owns them.
+        self.variables, self.field_steps = self.editor.variables, self.editor.field_steps
+        self.entries, self.field_adjusters = self.editor.entries, self.editor.field_adjusters
+        self.field_labels, self.step_entries = self.editor.field_labels, self.editor.step_entries
+        self.combos, self.field_frames = self.editor.combos, self.editor.field_frames
+        self.observer_box = self.editor.observer_box
+        self.observer_panel, self.observer_help = self.editor.observer_panel, self.editor.observer_help
+        self.controller_help, self.formula = self.editor.controller_help, self.editor.formula
         ttk.Button(left, text="运行仿真   Ctrl + Enter", style="Accent.TButton", command=lambda: self.run(background=True)).pack(fill="x", padx=15, pady=(10, 5))
         ttk.Button(left, text="取消计算", command=self.cancel_simulation).pack(fill="x", padx=15, pady=(0, 10))
         right = ttk.Frame(content)
@@ -686,6 +570,7 @@ class App(tk.Tk):
         tools = ttk.Frame(right)
         tools.grid(row=3,column=0,sticky="ew",pady=(12,0))
         self.simulation_tools=tools
+        self.simulation_progress = LoadingProgress(tools)
         for label, action in (("设为对照", self.pin_baseline), ("清除对照", self.clear_baseline)):
             button = ttk.Button(tools, text=label, command=action)
             button.pack(side="left", padx=(0, 7))
@@ -732,6 +617,28 @@ class App(tk.Tk):
         self.review_panel.register_config(config, offset, confirmed=True)
         self.review_panel.note.set(f"CP1 版本 {result.revision} 已在 {result.port} 应答并回读匹配；已登记发送时参数，下一步采集真实响应复验。")
         self.status.set(f"设备参数版本 {result.revision} 已回读确认并登记到实测复盘。")
+
+    def open_pid_inspector(self):
+        if not self.ensure_trace() or self.last_config.controller != "pid":
+            return
+        from controllab.ui.pid_inspector import PIDInspector
+        window = getattr(self, "pid_inspector", None)
+        if window is None or not window.winfo_exists():
+            self.pid_inspector = PIDInspector(self)
+        self.pid_inspector.load(self.last_config, self.trace)
+        self.pid_inspector.deiconify()
+        self.pid_inspector.lift()
+        return self.pid_inspector
+
+    def open_modern_lab(self):
+        from controllab.ui.modern_lab import ModernLab
+        window = getattr(self, "modern_lab", None)
+        if window is None or not window.winfo_exists():
+            self.modern_lab = ModernLab(self)
+        else:
+            window.deiconify()
+            window.lift()
+        return self.modern_lab
 
     def open_time_domain(self):
         self.show_page("sim")
@@ -845,120 +752,43 @@ class App(tk.Tk):
                 break
         name.configure(wraplength=width)
 
-    def cascade_changed(self):
-        if self.variables["cascade"].get():
-            self.variables["model"].set(MODELS["position"])
-            self.variables["controller"].set(CONTROLLERS["pid"])
-        self.update_fields()
-        self.schedule()
+    def control_method_changed(self, is_pid):
+        state = "normal" if is_pid else "disabled"
+        self.tools_menu.entryconfigure("PID 分项诊断", state=state)
+        if hasattr(self, "export_menu"):
+            self.export_menu.entryconfigure("导出 C 控制器", state=state)
 
     def selection_changed(self, key):
-        if key == "controller" and self.variables["controller"].get() != CONTROLLERS["pid"]:
-            self.variables["cascade"].set(False)
-        if key == "model" and self.variables["model"].get() != MODELS["position"]:
-            self.variables["cascade"].set(False)
-        if key == "observer":
-            self.status.set("速度估计仅用于 LQR / MPC；PID / 串级会忽略。观测器只使用 y/u，Q/R 需按实测噪声标定。")
-        self.update_fields()
-        self.schedule()
+        self.editor.selection_changed(key)
+
+    def cascade_changed(self):
+        self.editor.cascade_changed()
+
+    def step_key(self, key, direction):
+        return self.editor.step_key(key, direction)
+
+    def adjust_field(self, key, direction):
+        return self.editor.adjust_field(key, direction)
 
     def update_fields(self):
-        model = self.variables["model"].get()
-        method = self.variables["controller"].get()
-        is_pid, is_mpc = method == CONTROLLERS["pid"], method == CONTROLLERS["mpc"]
-        enabled = {"tau": model in (MODELS["first"], MODELS["position"]),
-                   "wn": model == MODELS["second"], "zeta": model == MODELS["second"],
-                   "frequency": self.variables["signal"].get() != SIGNALS["step"]}
-        for name in ("inner_kp", "inner_ki", "rate_limit"):
-            enabled[name] = is_pid and self.variables["cascade"].get()
-        for name in ("kp", "ki", "kd", "tf", "b", "c", "integral_separation"):
-            enabled[name] = is_pid
-        enabled.update({"qy": not is_pid, "qv": not is_pid and model != MODELS["first"],
-                        "effort": not is_pid, "horizon": is_mpc, "smoothness": is_mpc})
-        observer_kind = self.variables["observer"].get()
-        enabled.update({"observer_pole_factor": not is_pid and observer_kind == OBSERVERS["luenberger"],
-                        "observer_q": not is_pid and observer_kind == OBSERVERS["kalman"],
-                        "observer_r": not is_pid and observer_kind == OBSERVERS["kalman"]})
-        for key, active in enabled.items():
-            self.entries[key].configure(state="normal" if active else "disabled")
-            self.step_entries[key].configure(state="normal" if active else "disabled")
-            for button in self.field_adjusters[key]:
-                button.configure(state="normal" if active else "disabled")
-            self.field_labels[key].configure(foreground=COLORS["ink"] if active else COLORS["disabled"])
-        self.weight_panel.pack_forget()
-        self.observer_panel.pack_forget()
-        self.pid_panel.pack_forget()
-        self.pid_options.pack_forget()
-        self.inner_panel.pack_forget()
-        if not is_pid:
-            # 高级方法的权重放在方法选择下方，免去查找不相关 PID 参数。
-            self.weight_panel.pack(fill="x", after=self.controller_help)
-            self.observer_panel.pack(fill="x", after=self.weight_panel)
-        else:
-            self.pid_panel.pack(fill="x", after=self.controller_help)
-            self.pid_options.pack(fill="x", after=self.field_frames["limit"])
-            if self.variables["cascade"].get():
-                self.inner_panel.pack(fill="x", after=self.pid_options)
-        pid_help = "按偏差调节 P、I、D；b/c 为设定值权重（c=0 对测量值微分，c>0 可产生微分冲击），ε 为积分分离阈值。"
-        if self.variables["cascade"].get():
-            pid_help = "串级模式：外环使用 P/I/D 与 b/c/ε（限幅 ±速度），内环保持 PI 调节速度。"
-        if observer_kind != OBSERVERS["off"]:
-            pid_help += " 速度估计仅用于 LQR / MPC，当前 PID / 串级会忽略该设置。"
-        descriptions = {
-            CONTROLLERS["pid"]: pid_help,
-            CONTROLLERS["lqr"]: "Qy 大：更重视输出误差；R 大：更节省控制量。二阶模型默认使用理想速度反馈；"
-                                "可在下方“速度估计”选择 Luenberger / Kalman，它们只吃 y/u。",
-            CONTROLLERS["mpc"]: "每一步预测并重新优化。N 是向前看的步数；Δu 权重大：指令变化更平滑。"
-                                "二阶模型可在下方选择用观测器估计速度。",
-        }
-        self.controller_help.configure(text=descriptions.get(method, ""))
-        if hasattr(self, "export_menu"):
-            self.export_menu.entryconfigure("导出 C 控制器", state="normal" if is_pid else "disabled")
+        self.editor.update_fields()
 
     def set_config(self, config):
         for name, preset in PRESETS.items():
-            if asdict(preset) == asdict(config):
+            if preset == config:
                 self.preset.set(name)
                 break
-        for key, value in asdict(config).items():
-            if key == "model":
-                value = MODELS[value]
-            elif key == "signal":
-                value = SIGNALS[value]
-            elif key == "controller":
-                value = CONTROLLERS[value]
-            elif key == "observer":
-                value = OBSERVERS[value]
-            elif isinstance(value, (float, int)) and not isinstance(value, bool):
-                value = str(value)
-            self.variables[key].set(value)
-        self.update_fields()
+        self.editor.set_config(config)
 
     def get_config(self):
-        data = {}
-        for key, var in self.variables.items():
-            val = var.get()
-            if key in ("model", "signal", "controller", "observer"):
-                options = {"model": MODELS, "signal": SIGNALS, "controller": CONTROLLERS,
-                           "observer": OBSERVERS}[key]
-                try:
-                    val = next(k for k, v in options.items() if v == val)
-                except StopIteration:
-                    raise ValueError("请选择有效模型、信号、控制器和速度估计。") from None
-            elif key not in ("antiwindup", "cascade"):
-                try:
-                    val = float(val)
-                except ValueError:
-                    raise ValueError(f"请为 {key} 输入数值。") from None
-            data[key] = val
-        return Config.from_dict(data)
+        return self.editor.get_config()
 
     def schedule(self):
         if self.pending:
             self.after_cancel(self.pending)
             self.pending = None
         if self.auto.get():
-            self.pending = self.after(650, lambda: self.run(quiet=True, background=True))
+            self.pending = self.after(240, lambda: self.run(quiet=True, background=True))
 
     def run(self, quiet=False, background=False):
         if self.pending:
@@ -997,6 +827,8 @@ class App(tk.Tk):
         generation, config, quiet = request
         cancel = self._sim_cancel = threading.Event()
         self.status.set("正在计算 " + CONTROLLERS[config.controller] + "…")
+        if self.current_page == "sim":
+            self.simulation_progress.begin()
         def work():
             try:
                 result = simulate(config, cancel_event=cancel)
@@ -1025,6 +857,8 @@ class App(tk.Tk):
                 if self._sim_waiting is not None:
                     request, self._sim_waiting = self._sim_waiting, None
                     self.start_simulation(request)
+                else:
+                    self.simulation_progress.finish()
         except queue.Empty:
             pass
         self._sim_poll_id = self.after(80, self.poll_simulation)
@@ -1037,6 +871,8 @@ class App(tk.Tk):
         self._sim_waiting = None
         if self._sim_cancel:
             self._sim_cancel.set()
+        if hasattr(self, "simulation_progress"):
+            self.simulation_progress.finish()
         self.status.set("已取消计算；保留上一次完成的结果。")
 
     def ensure_trace(self):
@@ -1095,7 +931,9 @@ class App(tk.Tk):
         self.response_plot.set_data(series)
         self.control_plot.set_data(controls)
 
-    def apply_preset(self):
+    def apply_preset(self, name=None):
+        if name is not None:
+            self.preset.set(name)
         self.set_config(copy.deepcopy(PRESETS[self.preset.get()]))
         self.model_context = ""
         self._identified_signature = None
@@ -1490,6 +1328,8 @@ class App(tk.Tk):
             return
         self._destroying = True
         self._closed = True
+        if hasattr(self, "host"):
+            self.host.shutdown()
         if hasattr(self, "_sim_generation") and hasattr(self, "status"):
             self.cancel_simulation()
         for name in ("pending", "_startup_id", "_sim_poll_id", "_usage_poll_id", "_reveal_id"):

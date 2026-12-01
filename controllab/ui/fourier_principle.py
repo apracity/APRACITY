@@ -5,6 +5,8 @@ import math
 import tkinter as tk
 from tkinter import ttk
 
+from controllab.ui.parameter_slider import ParameterSlider, SliderRange
+
 import numpy as np
 
 from controllab.core.fourier_lab import frequency_probe, projection_frame, ranked_reconstruction, reconstruct_selected
@@ -59,6 +61,9 @@ class FourierPrinciple(ttk.Frame):
         self.frequency_box = ttk.Spinbox(self.probe_controls, textvariable=self.frequency, from_=0, to=1e6,
                                          increment=.5, width=8, command=self.probe_entered)
         self.frequency_box.pack(side="left")
+        self.frequency_slider = ParameterSlider(self.probe_controls, self.frequency, SliderRange(0, 1, .01))
+        self.frequency_slider.pack(side="left", padx=(4, 0))
+        self.frequency_slider.bind("<ButtonRelease-1>", lambda event: self.probe_entered())
         self.frequency_box.bind("<Return>", lambda event: self.probe_entered())
         self.button(self.probe_controls, text="探测", command=self.probe_entered).pack(side="left", padx=3)
         self.button(self.probe_controls, text="对准主频", command=self.strongest).pack(side="left", padx=3)
@@ -77,6 +82,9 @@ class FourierPrinciple(ttk.Frame):
         self.count_box = ttk.Spinbox(self.count_bar, textvariable=self.count, from_=0, to=1,
                                     increment=1, width=7, command=self.apply_count)
         self.count_box.pack(side="left", padx=4)
+        self.count_slider = ParameterSlider(self.count_bar, self.count, SliderRange(0, 1, 1))
+        self.count_slider.pack(side="left", padx=(0, 4))
+        self.count_slider.bind("<ButtonRelease-1>", lambda event: self.apply_count())
         self.count_box.bind("<Return>", lambda event: self.apply_count())
         self.button(self.count_bar, text="+ 下一项", command=self.next_component).pack(side="left")
         self.button(self.count_bar, text="全部还原", command=self.keep_everything).pack(side="left", padx=5)
@@ -230,13 +238,16 @@ class FourierPrinciple(ttk.Frame):
             self.caption.set("当前记录不能分解，请回实际数据页检查时间戳。")
             self.schedule()
             return
-        self.frequency_box.configure(to=spectrum["frequency"][-1], increment=spectrum["resolution"])
+        ceiling, resolution = float(spectrum["frequency"][-1]), float(spectrum["resolution"])
+        self.frequency_box.configure(to=ceiling, increment=resolution)
+        self.frequency_slider.set_limits(SliderRange(0, ceiling, resolution))
         ranked = ranked_reconstruction(spectrum, 0)
         self.ranked_order, self.energy = ranked["order"], ranked["energy"]
         threshold = max(float(np.max(abs(spectrum["signal"]))) * 1e-12, 1e-300)
         significant = [int(k) for k in self.ranked_order if spectrum["amplitude"][k] > threshold]
         self.selected.update(significant[:3])
         self.count_box.configure(to=len(self.ranked_order))
+        self.count_slider.set_limits(SliderRange(0, len(self.ranked_order), 1, bend=20))
         self.strongest()
 
     def strongest(self):
@@ -401,7 +412,7 @@ class FourierPrinciple(ttk.Frame):
     def _line(self, x, y, color, width=1.5, dash=None, tag=None):
         if len(x) < 2:
             return
-        args = {"fill": self.colors[color], "width": width}
+        args = {"fill": self.colors[color], "width": 1 if dash else width}
         if dash:
             args["dash"] = dash
         if tag:

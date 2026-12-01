@@ -150,6 +150,9 @@ class FrequencyPlot(tk.Canvas):
                         line(x-4, y+4, x+4, y-4, color, 2)
             elif len(pts) > 1:
                 elements.append(("polyline", pts, color, 2, dashed))
+            elif pts:
+                x, y = pts[0]
+                elements.append(("oval", (x-4, y-4, x+4, y+4), color, 2, False))
         if not any(xs for _, _, xs, _, _ in self.series):
             text((left+right)/2, (top+bottom)/2, "此方法无此项曲线；请查看说明与适用条件。", size=10)
         return elements
@@ -165,7 +168,7 @@ class FrequencyPlot(tk.Canvas):
                 self.create_text(*coords, text=a, fill=color, anchor=anchor, font=("Microsoft YaHei UI", extra[0]))
             elif kind in ("line", "polyline"):
                 flat = [value for point in coords for value in point] if kind == "polyline" else coords
-                self.create_line(*flat, fill=color, width=a, dash=(4, 3) if b else ())
+                self.create_line(*flat, fill=color, width=1 if b else a, dash=(4, 3) if b else ())
             elif kind == "oval":
                 self.create_oval(*coords, outline=color, width=a)
         self._last_draw_size = self.winfo_width(), self.winfo_height()

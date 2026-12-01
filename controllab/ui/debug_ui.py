@@ -10,6 +10,8 @@ import time
 import tkinter as tk
 from pathlib import Path
 from tkinter import filedialog, messagebox, ttk
+
+from controllab.ui.parameter_slider import NumericInput, SliderRange
 from controllab.ui.cached_notebook import CachedNotebook
 
 from controllab.io.serial_transport import ProtocolParser, SerialReceiver, encode_frame, list_ports
@@ -56,6 +58,7 @@ class DebugPanel(ttk.Frame):
         self.audit_note = tk.StringVar(value="自检验证算法在声明条件下的计算结果；设备实测状态单独记录。")
         self._last_publish = 0
         self._last_draw_count = -1
+        self.page_visible = True
         self._last_log_error = ""
         self._closed = False
         self._audit_result = None
@@ -67,7 +70,7 @@ class DebugPanel(ttk.Frame):
         self.connection_toolbar = toolbar
         toolbar.pack(fill="x", pady=(0, 12))
         row = ttk.Frame(toolbar, style="Card.TFrame")
-        row.pack(fill="x")
+        self.port_settings = row
         ttk.Label(row, text="数据接入", style="Card.TLabel", font=(font, 11, "bold")).pack(side="left", padx=(0,12))
         kind = ttk.Combobox(row,textvariable=self.connection_kind,values=["蓝牙串口 SPP","串口 / USB"],state="readonly",width=15)
         kind.pack(side="left",padx=(0,8))
@@ -78,14 +81,21 @@ class DebugPanel(ttk.Frame):
         ttk.Label(row,text="波特率",style="Card.TLabel").pack(side="left",padx=(12,6))
         ttk.Combobox(row,textvariable=self.baud_var,values=[9600,19200,38400,57600,115200,230400,460800,921600],width=10).pack(side="left")
         actions=ttk.Frame(toolbar,style="Card.TFrame")
-        actions.pack(fill="x",pady=(10,0))
+        actions.pack(fill="x")
+        self.connection_actions = actions
+        self.settings_toggle = ttk.Button(actions, text="端口设置", command=self.toggle_port_settings)
+        self.settings_toggle.pack(side="left", padx=(0,8))
         ttk.Button(actions,text="送入第 2 步",command=lambda:self.publish(navigate=True)).pack(side="right")
-        ttk.Combobox(actions,textvariable=self.mode_var,values=["CL1 / CRC16","CL2 / 六轴 SI","CSV / 表头"],state="readonly",width=14).pack(side="left",padx=(0,8))
+        ttk.Combobox(row,textvariable=self.mode_var,values=["CL1 / CRC16","CL2 / 六轴 SI","CSV / 表头"],state="readonly",width=14).pack(side="left",padx=(0,8))
         ttk.Button(actions,text="连接",width=5,style="Accent.TButton",command=self.connect).pack(side="left",padx=(0,8))
         ttk.Button(actions,text="断开",width=5,command=self.disconnect).pack(side="left",padx=(0,8))
         ttk.Button(actions,text="模拟采集",width=8,command=self.start_demo).pack(side="left",padx=(0,12))
-        ttk.Checkbutton(actions,text="同步分析（最近 1 万点）",variable=self.live_analysis).pack(side="left")
-        ttk.Checkbutton(actions,text="冻结波形",variable=self.frozen,command=self.refresh_live).pack(side="left",padx=12)
+        view_button = ttk.Menubutton(actions, text="波形选项")
+        view_button.pack(side="left")
+        self.wave_options = tk.Menu(view_button, tearoff=False)
+        self.wave_options.add_checkbutton(label="同步分析最近 1 万点", variable=self.live_analysis)
+        self.wave_options.add_checkbutton(label="冻结波形", variable=self.frozen, command=self.refresh_live)
+        view_button.configure(menu=self.wave_options)
         ttk.Label(toolbar,textvariable=self.connection_note,style="Muted.TLabel",wraplength=1060).pack(fill="x",pady=(10,0))
         self.capture_stats_label = ttk.Label(self,textvariable=self.stats_note,foreground=colors["muted"])
         self.capture_stats_label.pack(fill="x",pady=(0,10))
@@ -98,7 +108,7 @@ class DebugPanel(ttk.Frame):
         self.compact_connection_label = ttk.Label(context, textvariable=self.connection_note, style="Muted.TLabel", wraplength=650)
         self.compact_connection_label.pack(fill="x")
         ttk.Label(context, textvariable=self.stats_note, style="Muted.TLabel").pack(fill="x")
-        ttk.Button(self.compact_connection, text="返回连接与波形", command=lambda: self.notebook.select(0)).pack(side="right", padx=(8, 0))
+        ttk.Button(self.compact_connection, text="返回连接与波形", command=self.return_to_connection).pack(side="right", padx=(8, 0))
         self.compact_connection.bind("<Configure>", lambda e: self.compact_connection_label.configure(wraplength=max(220, e.width-180)))
         self.notebook.bind("<<NotebookTabChanged>>", self.toggle_health_layout, add="+")
         monitor, packets, protocol, audit, calibration_panel = (ttk.Frame(notebook) for _ in range(5))
@@ -182,10 +192,16 @@ class DebugPanel(ttk.Frame):
         ttk.Button(axis_row,text="模拟六轴",command=self.start_imu_demo).pack(side="left",padx=12)
         values=ttk.Frame(parent)
         values.pack(fill="x",pady=8)
-        for title,var in (("静止起点 / s",self.calibration_start),("终点 / s",self.calibration_end),
-                          ("该轴静止期望值",self.calibration_expected)):
-            ttk.Label(values,text=title).pack(side="left",padx=(0,5))
-            ttk.Entry(values,textvariable=var,width=12).pack(side="left",padx=(0,16))
+        self.calibration_time_sliders = []
+        interval = SliderRange(0, 2, .001)
+        for title, var in (("静止起点 / s", self.calibration_start), ("终点 / s", self.calibration_end)):
+            ttk.Label(values, text=title).pack(side="left", padx=(0, 5))
+            field = NumericInput(values, var, interval, width=9)
+            field.pack(side="left", padx=(0, 16))
+            self.calibration_time_sliders.append(field.slider)
+        ttk.Label(values, text="该轴静止期望值").pack(side="left", padx=(0, 5))
+        NumericInput(values, self.calibration_expected, SliderRange(-50, 50, .01), width=9).pack(
+            side="left", padx=(0, 16))
         buttons=ttk.Frame(parent)
         buttons.pack(fill="x",pady=8)
         ttk.Button(buttons,text="计算并应用当前轴校准",style="Accent.TButton",command=self.calibrate_channel).pack(side="left")
@@ -330,12 +346,26 @@ class DebugPanel(ttk.Frame):
         self.input_plot.set_data([])
         return True
 
+    def return_to_connection(self):
+        self.toggle_port_settings(True)
+        self.notebook.select(0)
+
+    def toggle_port_settings(self, show=None):
+        if show is None:
+            show = not self.port_settings.winfo_manager()
+        if show:
+            self.port_settings.pack(fill="x", pady=(8,0), after=self.connection_actions)
+        else:
+            self.port_settings.pack_forget()
+        self.settings_toggle.configure(text="收起端口设置" if show else "端口设置")
+
     def connect(self):
         if self.receiver and self.receiver.status in ("connecting","connected"):
             self.connection_note.set("已连接或正在连接；更换端口前先断开。")
             return
         port=self.port_var.get().split(" | ",1)[0].strip()
         if not port:
+            self.toggle_port_settings(True)
             self.connection_note.set("请选择一个实际 COM 端口。")
             return
         try:
@@ -439,10 +469,14 @@ class DebugPanel(ttk.Frame):
             if len(self.rows)>=150000:
                 self.disconnect()
                 self.connection_note.set("达到 150000 点上限，已停止采集；请导出或开始新的记录。")
-        if len(self.rows)!=self._last_draw_count:
-            if not self.frozen.get():
-                self.draw_live()
-                self._last_draw_count=len(self.rows)
+        if frames and self.rows:
+            stop = max(.001, (self.rows[-1].t_ms - self.rows[0].t_ms) / 1000)
+            limits = SliderRange(0, stop, .001)
+            for slider in self.calibration_time_sliders:
+                slider.set_limits(limits)
+        if self.page_visible and len(self.rows) != self._last_draw_count and not self.frozen.get():
+            self.draw_live()
+            self._last_draw_count = len(self.rows)
         self.update_live_note()
         sequence_missing = stats.get("sequence_gaps", "—") if self.rows and self.rows[-1].seq_from_device else "未知"
         crc_errors = stats.get("crc_errors", "—") if self.rows and self.rows[-1].crc_verified else "未提供校验"

@@ -2,6 +2,8 @@
 import csv
 import tkinter as tk
 from tkinter import filedialog, ttk
+
+from controllab.ui.parameter_slider import NumericInput, SliderRange
 from pathlib import Path
 import numpy as np
 from controllab.core.spectral_analysis import analyze_spectrum, band_power
@@ -29,7 +31,9 @@ class SpectralLab(ttk.Frame):
         ttk.Label(options, text="分析窗").pack(side="left")
         ttk.Combobox(options, textvariable=self.window, values=("hann", "boxcar"), state="readonly", width=8).pack(side="left", padx=5)
         ttk.Label(options, text="每段点数").pack(side="left")
-        ttk.Spinbox(options, textvariable=self.segment, from_=4, to=150000, width=8).pack(side="left", padx=5)
+        segment = NumericInput(options, self.segment, SliderRange(4, 150000, 1, bend=16))
+        segment.pack(side="left", padx=5)
+        self.segment_slider = segment.slider
         ttk.Checkbutton(options, text="明确去均值", variable=self.remove_mean).pack(side="left", padx=5)
         ttk.Button(options, text="重新分析", command=self.refresh).pack(side="left")
         self.tabs = CachedNotebook(self)
@@ -49,8 +53,11 @@ class SpectralLab(ttk.Frame):
         band = ttk.Frame(self)
         band.pack(fill="x", pady=5)
         ttk.Label(band, text="积分功率频带 / Hz").pack(side="left")
+        self.band_sliders = []
         for var in (self.band_low, self.band_high):
-            ttk.Entry(band, textvariable=var, width=8).pack(side="left", padx=4)
+            field = NumericInput(band, var, SliderRange(0, 100, bend=.1))
+            field.pack(side="left", padx=4)
+            self.band_sliders.append(field.slider)
         ttk.Button(band, text="计算频带功率", command=self.measure_band).pack(side="left")
         ttk.Label(self, textvariable=self.note, wraplength=960, justify="left").pack(fill="x", pady=5)
 
@@ -65,6 +72,9 @@ class SpectralLab(ttk.Frame):
             self.note.set("未更新："+str(exc))
             return False
         self.result = candidate
+        self.segment_slider.set_limits(SliderRange(4, max(4, len(candidate["raw"])), 1, bend=16))
+        for slider in self.band_sliders:
+            slider.set_limits(SliderRange(0, candidate["fs"] / 2, bend=candidate["fs"] / 200))
         self.applied_settings = (self.window.get(), self.segment.get(), self.remove_mean.get())
         c = self.colors
         self.plots["amplitude"].set_data([("当前窗", c["blue"], candidate["frequency"], candidate["amplitude"], False),

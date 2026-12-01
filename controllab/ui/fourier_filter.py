@@ -6,6 +6,8 @@ import math
 import tkinter as tk
 from tkinter import ttk
 
+from controllab.ui.parameter_slider import NumericInput, SliderRange
+
 import numpy as np
 
 from controllab.core.filter_lab import filter_experiment, response_at
@@ -85,12 +87,14 @@ class FourierFilter(ttk.Frame):
         self.frequency_row.pack(fill="x", pady=7)
         self.frequency_label = ttk.Label(self.frequency_row, text="截止频率 / Hz")
         self.frequency_label.pack(side="left")
-        self.frequency_entry = ttk.Entry(self.frequency_row, textvariable=self.frequency, width=9)
-        self.frequency_entry.pack(side="right")
+        frequency = NumericInput(self.frequency_row, self.frequency, SliderRange(.001, 100, bend=.1), width=9)
+        frequency.pack(side="right")
+        self.frequency_entry, self.frequency_slider = frequency.entry, frequency.slider
         self.quality_row = ttk.Frame(left)
         ttk.Label(self.quality_row, text="Q = 中心频率 / 带宽").pack(side="left")
-        self.quality_entry = ttk.Entry(self.quality_row, textvariable=self.quality, width=8)
-        self.quality_entry.pack(side="right")
+        quality = NumericInput(self.quality_row, self.quality, SliderRange(.1, 100, bend=1))
+        quality.pack(side="right")
+        self.quality_entry = quality.entry
         self.update_button = ttk.Button(left, text="应用滤波器", command=self.apply_filter, style="Accent.TButton")
         self.update_button.pack(fill="x", pady=7)
         ttk.Label(left, text="低通使用二阶巴特沃斯；陷波抑制指定频率附近。旁路保留每个原始采样点。",
@@ -99,7 +103,9 @@ class FourierFilter(ttk.Frame):
         probe = ttk.Frame(left)
         probe.pack(fill="x", pady=(8, 3))
         ttk.Label(probe, text="探测频率 / Hz").pack(side="left")
-        ttk.Entry(probe, textvariable=self.probe_frequency, width=8).pack(side="right")
+        probe_input = NumericInput(probe, self.probe_frequency, SliderRange(0, 100, bend=.1))
+        probe_input.pack(side="right")
+        self.probe_slider = probe_input.slider
         ttk.Button(left, text="查看增益与相移", command=self.inspect_frequency).pack(fill="x", pady=3)
         range_bar = ttk.Frame(left)
         range_bar.pack(fill="x", pady=4)
@@ -156,7 +162,9 @@ class FourierFilter(ttk.Frame):
             self.quality_row.pack(fill="x", before=self.update_button)
         else:
             self.quality_row.pack_forget()
-        self.frequency_entry.configure(state="disabled" if self.method.get() == "旁路" else "normal")
+        bypass = self.method.get() == "旁路"
+        self.frequency_entry.configure(state="disabled" if bypass else "normal")
+        self.frequency_slider.state(["disabled" if bypass else "!disabled"])
 
     def parameters(self):
         kind = METHODS.get(self.method.get())
@@ -182,6 +190,9 @@ class FourierFilter(ttk.Frame):
                     frequency = nyquist*.2
             result = filter_experiment(t, y, mode, frequency, quality)
             self.source_kind, self.source_record = kind, candidate
+            ceiling = result.sample_rate / 2
+            self.frequency_slider.set_limits(SliderRange(ceiling * 1e-6, ceiling * (1 - 1e-8), bend=ceiling * .01))
+            self.probe_slider.set_limits(SliderRange(0, ceiling, step=ceiling / 600))
             self._setting = True
             if mode != "bypass":
                 self.frequency.set(f"{frequency:.10g}")

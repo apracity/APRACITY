@@ -15,7 +15,12 @@ from __future__ import annotations
 import math
 from dataclasses import dataclass, field
 
+
 import numpy as np
+
+
+TEXTBOOK_METHODS = frozenset({"step_63", "step_peak"})
+PHYSICAL_REPLAY_METHODS = TEXTBOOK_METHODS | {"auto"}
 
 
 @dataclass
@@ -180,11 +185,14 @@ def identify_model(t, u, y, method="arx", max_delay=10, cancel_event=None):
     if method == "auto":
         from controllab.core.model_selection import identify_candidates
         return identify_candidates(t, u, y, max_delay=max_delay, cancel_event=cancel_event)
-    if method not in ("arx", "step"):
-        raise ValueError("辨识方法请选择 arx、step 或 auto（四种对象比较）。")
+    if method not in TEXTBOOK_METHODS | {"arx", "step"}:
+        raise ValueError("辨识方法请选择教材阶跃、带时延阶跃、一阶最小二乘或自动比较。")
     if isinstance(max_delay, bool) or not isinstance(max_delay, (int, np.integer)) or not 0 <= max_delay <= 30:
         raise ValueError("最大时延搜索范围应为 0～30 个采样点的整数。")
     t, u, y = _data(t, u, y)
+    if method in TEXTBOOK_METHODS:
+        from controllab.core.textbook_identification import identify_textbook_step
+        return identify_textbook_step(t, u, y, method, cancel_event=cancel_event)
     dt, uniform = _sampling(t)
     if method == "step":
         return _identify_step(t, u, y)
@@ -311,7 +319,7 @@ def simulate_fitted(t, u, result: IdentificationResult, initial_y=None):
     The returned series always has the same length as t. No measured samples
     after that prefix are fed back into a free-run replay.
     """
-    if result.stats.get("method") == "auto":
+    if result.stats.get("method") in PHYSICAL_REPLAY_METHODS:
         from controllab.core.model_selection import replay_model
         return replay_model(t, u, result, initial_y=initial_y)
     try:

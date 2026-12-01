@@ -1,6 +1,7 @@
 """Single-window model comparison and asynchronous identification workflows."""
 import copy
 import csv
+import gc
 from dataclasses import asdict
 import json
 from pathlib import Path
@@ -56,7 +57,10 @@ class IdentificationUITests(unittest.TestCase):
     def tearDown(self):
         self.panel.shutdown()
         self.panel.destroy()
+        del self.panel
         self.root.update_idletasks()
+        # Finalize dead Tk variables on their owning thread before another worker runs.
+        gc.collect()
         self.assertEqual(self.errors, [])
 
     def synthetic_result(self, kind="second", transferable=True, ambiguous=False):
@@ -87,8 +91,9 @@ class IdentificationUITests(unittest.TestCase):
 
     def test_default_auto_and_existing_methods_are_available_without_extra_window(self):
         self.assertEqual(self.panel.method.get(), self.panel.METHODS["auto"])
-        self.assertEqual(set(self.panel.METHODS), {"auto", "arx", "step"})
-        self.assertEqual(len(self.panel.notebook.tabs()), 4)
+        self.assertEqual(set(self.panel.METHODS), {"step_63", "step_peak", "step", "arx", "auto"})
+        self.assertEqual([self.panel.notebook.tab(tab, "text") for tab in self.panel.notebook.tabs()],
+                         ["电机模型", "实验输入规划", "阶跃与回放", "实测 Bode", "独立记录复验", "模型详情"])
         self.assertEqual(str(self.panel.transfer_button.cget("state")), "disabled")
         self.assertTrue(self.panel.candidate_table.cget("yscrollcommand"))
         self.assertTrue(self.panel.candidate_table.cget("xscrollcommand"))
@@ -168,6 +173,33 @@ class IdentificationUITests(unittest.TestCase):
         self.assertIsNone(self.panel.fit_data)
         self.assertFalse(self.panel.transfer())
         self.assertTrue(self.panel._fit_cancel.is_set())
+
+    def test_textbook_peak_demo_marks_the_sample_and_exports_free_replay(self):
+        self.assertTrue(self.panel.load_step_demo("step_peak"))
+        pump(self.root, lambda: self.panel._fit_thread is None)
+        self.assertIn("整段回放 RMSE", self.panel.scores.get())
+        self.assertEqual(self.panel.output_plot.series[-1][0], "响应首峰")
+        self.assertTrue(self.panel.transfer())
+        self.assertEqual(self.transfers[-1][0].model_kind, "second")
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "peak.json"
+            with patch("controllab.ui.identification_ui.filedialog.asksaveasfilename", return_value=str(path)):
+                self.panel.export()
+            saved = json.loads(path.read_text(encoding="utf-8"))
+            self.assertEqual(saved["stats"]["method"], "step_peak")
+            with path.with_suffix(".csv").open(encoding="utf-8-sig", newline="") as stream:
+                self.assertEqual(next(csv.reader(stream)), ["time_s", "u", "y", "model_y"])
+
+    def test_sweep_plot_comes_from_current_record_and_clears_after_interval_change(self):
+        self.panel.load_sweep_demo()
+        bode = self.panel.frequency_panel
+        pump(self.root, lambda: bool(bode.magnitude.series))
+        self.assertEqual(self.panel.notebook.select(), str(self.panel.frequency_pane))
+        self.assertEqual(bode.magnitude.series[0][0], "扫频 Y/U")
+        self.assertLess(bode.phase.series[0][3][-1], -60)
+        self.panel.start.set("1.2")
+        self.assertEqual(bode.magnitude.series, [])
+        self.assertEqual(bode.phase.series, [])
 
     def test_real_auto_comparison_populates_four_candidates(self):
         self.assertTrue(self.panel.fit(background=True))

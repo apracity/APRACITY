@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import bisect
 import html
+from itertools import chain, pairwise
 import math
 import tkinter as tk
 import tkinter.font as tkfont
@@ -29,6 +30,7 @@ class Plot(tk.Canvas):
         self._legend_font = tkfont.Font(self, font=(FONT, 9))
         self._resize_after = None
         self._last_draw_size = None
+        self._geometry_cache = None
         self._plot_destroyed = False
         self.bind("<Configure>", self._on_configure)
         self.bind("<Destroy>", self._on_destroy, add="+")
@@ -77,12 +79,13 @@ class Plot(tk.Canvas):
             if len(xs) != len(ys):
                 raise ValueError("绘图的横纵坐标长度必须相同。")
             xs, ys = list(map(float, xs)), list(map(float, ys))
-            if any(not math.isfinite(value) for value in xs + ys):
+            if any(not math.isfinite(value) for value in chain(xs, ys)):
                 raise ValueError("绘图数据必须是有限数值，请先清理空值或异常值。")
-            if any(right < left for left, right in zip(xs, xs[1:])):
+            if any(right < left for left, right in pairwise(xs)):
                 raise ValueError("绘图横坐标应按递增顺序排列。")
             cleaned.append((str(name), color, xs, ys, bool(dashed)))
         self.series = cleaned
+        self._geometry_cache = None
         if self.view_range is not None:
             self.view_range = self._clamp_range(*self.view_range)
         self.redraw()
@@ -141,6 +144,9 @@ class Plot(tk.Canvas):
         actual_w, actual_h = self.winfo_width(), self.winfo_height()
         w = actual_w if actual_w > 1 else max(int(float(self.cget("width"))), 320)
         h = actual_h if actual_h > 1 else max(int(float(self.cget("height"))), 180)
+        key = (w, h, self.view_range, self.include_zero)
+        if self._geometry_cache is not None and self._geometry_cache[0] == key:
+            return self._geometry_cache[1]
         right, bottom = w - 24, h - (37 if h < 160 else 48)
         xmin, xmax = self.visible_x_range()
         values = []
@@ -164,7 +170,9 @@ class Plot(tk.Canvas):
         left = max(66, min(160, label_width + 16))
         _, rows = self._legend_layout(left, right)
         top = min(bottom - 15, (48 if h < 160 else 58) + 16 * (rows - 1))
-        return left, top, right, bottom, lo, hi, xmax
+        geometry = left, top, right, bottom, lo, hi, xmax
+        self._geometry_cache = key, geometry
+        return geometry
 
     @staticmethod
     def _axis_text(value, span):
@@ -280,8 +288,10 @@ class Plot(tk.Canvas):
                     path = []
             if path:
                 paths.append(path)
+            # Windows Tk uses a costly drawing path for wide dashed polylines.
             for path in paths:
-                self.create_line(*path, fill=color, width=2, dash=(5, 4) if dashed else (), tags="series")
+                self.create_line(*path, fill=color, width=1 if dashed else 2,
+                                 dash=(5, 4) if dashed else (), tags="series")
             if len(points) == 1:
                 x, y = points[0]
                 if left <= x <= right and top <= y <= bottom:

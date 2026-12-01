@@ -145,7 +145,7 @@ class PID:
         self.integral = self.derivative = self.previous = 0.0
         self.ready = False
 
-    def step(self, reference, measured):
+    def step(self, reference, measured, *, record=None):
         error = reference - measured
         p_term = self.b * reference - measured
         # c=0 时沿用对测量值微分（PI-D），避免设定值阶跃造成微分冲击；
@@ -170,8 +170,23 @@ class PID:
         blocked = (proposed > self.limit and delta_i > 0) or (proposed < -self.limit and delta_i < 0)
         if not separation and not (self.antiwindup and blocked):
             self.integral = candidate
-        raw_output = self.kp * p_term + self.integral + self.kd * self.derivative
-        return max(-self.limit, min(self.limit, raw_output))
+        proportional = self.kp * p_term
+        differential = self.kd * self.derivative
+        raw_output = proportional + self.integral + differential
+        output = max(-self.limit, min(self.limit, raw_output))
+        if record is not None:
+            record(reference, measured, error, proportional, self.integral, differential,
+                   raw_output, output, separation, self.antiwindup and blocked)
+        return output
+
+
+def pid_loops(c):
+    """Build the same outer and inner controllers for simulation and diagnostic replay."""
+    pid = PID(c.kp, c.ki, c.kd, c.dt, c.tf, c.rate_limit if c.cascade else c.limit, c.antiwindup,
+              c.b, c.c, c.integral_separation)
+    # 内环保持原有 PI 结构：1-DOF、始终积分，不使用外环的设定值权重与积分分离。
+    inner = PID(c.inner_kp, c.inner_ki, 0, c.dt, c.tf, c.limit, c.antiwindup, 1.0, 0.0, 0.0)
+    return pid, inner
 
 
 def advance(model, y, v, u, dt, gain, tau, wn, zeta):
@@ -250,10 +265,7 @@ def simulate(config: Config, cancel_event=None):
     cascade modes ignore ``observer`` and say so in ``trace.controller_info``.
     """
     c = config.validate()
-    pid = PID(c.kp, c.ki, c.kd, c.dt, c.tf, c.rate_limit if c.cascade else c.limit, c.antiwindup,
-              c.b, c.c, c.integral_separation)
-    # 内环保持原有 PI 结构：1-DOF、始终积分，不使用外环的设定值权重与积分分离。
-    inner = PID(c.inner_kp, c.inner_ki, 0, c.dt, c.tf, c.limit, c.antiwindup, 1.0, 0.0, 0.0)
+    pid, inner = pid_loops(c)
     advanced = None
     if c.controller != "pid":
         from controllab.core.advanced_control import make_controller
@@ -441,39 +453,52 @@ def trace_from_rows(rows, time_col, ref_col, out_col, control_col=None, millisec
     return trace
 
 
-def identify_first_order(trace):
-    """由开环输入阶跃的 28.3%/63.2% 交点估计 FOPDT；不接受多阶跃数据。"""
-    u = trace.u
+def step_onset(u):
+    """Locate a single input step with enough samples on both sides."""
+    if len(u) < 23:
+        raise ValueError("阶跃前至少需 3 个采样点，阶跃后至少需 20 个采样点。")
     scale = max(max(u) - min(u), 1e-12)
-    changes = [i for i in range(1, len(u)) if abs(u[i] - u[i - 1]) > scale * 0.01]
-    if len(changes) != 1:
+    changes = (i for i in range(1, len(u)) if abs(u[i] - u[i - 1]) > scale * 0.01)
+    onset = next(changes, None)
+    if onset is None or next(changes, None) is not None:
         raise ValueError("辨识需要控制量列中恰好一个开环输入阶跃，并包含阶跃前数据。")
-    onset = changes[0]
     if onset < 3 or len(u) - onset < 20:
         raise ValueError("阶跃前至少需 3 个采样点，阶跃后至少需 20 个采样点。")
-    delta_u = u[-1] - u[0]
+    return onset
+
+
+def open_loop_step_levels(u, y):
+    """Read the input edge and the measured pre-step and settled plateaus."""
+    onset = step_onset(u)
+    delta_u = float(u[-1]) - float(u[0])
     if abs(delta_u) < 1e-9:
         raise ValueError("输入阶跃幅值过小。")
-    initial = sum(trace.y[:onset]) / onset
-    tail = trace.y[-max(5, (len(u) - onset) // 10):]
-    final = sum(tail) / len(tail)
+    initial = float(sum(y[:onset]) / onset)
+    tail = y[-max(5, (len(u) - onset) // 10):]
+    final = float(sum(tail) / len(tail))
     delta_y = final - initial
     if abs(delta_y) < 1e-9:
         raise ValueError("输出变化过小，无法辨识。")
     if (max(tail) - min(tail)) > 0.05 * abs(delta_y):
         raise ValueError("末段波动超过响应幅值的 5%，请等待稳定或截取正确区间。")
-    times = []
-    for level in (1 - math.exp(-1 / 3), 1 - math.exp(-1)):
-        found = None
-        for j in range(onset + 1, len(u)):
-            a = (trace.y[j - 1] - initial) / delta_y
-            b = (trace.y[j] - initial) / delta_y
-            if a <= level <= b and b > a:
-                found = trace.t[j - 1] + (trace.t[j] - trace.t[j - 1]) * (level - a) / (b - a) - trace.t[onset]
-                break
-        if found is None:
-            raise ValueError("没有找到有效响应交点，请确认是单调、已稳定的一阶开环响应。")
-        times.append(found)
+    return onset, delta_u, initial, delta_y
+
+
+def step_crossing(t, y, onset, initial, delta_y, level):
+    """Read a fractional response crossing relative to the input edge."""
+    for j in range(onset + 1, len(y)):
+        a = (y[j-1] - initial) / delta_y
+        b = (y[j] - initial) / delta_y
+        if a <= level <= b and b > a:
+            return float(t[j-1] + (t[j] - t[j-1])*(level-a)/(b-a) - t[onset])
+    raise ValueError("没有找到有效响应交点，请确认是单调、已稳定的一阶开环响应。")
+
+
+def identify_first_order(trace):
+    """由开环输入阶跃的 28.3%/63.2% 交点估计 FOPDT；不接受多阶跃数据。"""
+    onset, delta_u, initial, delta_y = open_loop_step_levels(trace.u, trace.y)
+    times = [step_crossing(trace.t, trace.y, onset, initial, delta_y, level)
+             for level in (1 - math.exp(-1 / 3), 1 - math.exp(-1))]
     tau = 1.5 * (times[1] - times[0])
     delay = times[1] - tau
     if tau <= 0 or delay < -2 * (trace.t[1] - trace.t[0]):

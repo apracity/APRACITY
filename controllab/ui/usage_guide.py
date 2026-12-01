@@ -80,18 +80,22 @@ def guidance_for(page, state=None):
         ), "第 2 步：保留第 1 步采集的原始记录。残差是移除成分；更平滑不等于更准确。",
            "停止条件：真实突变被抹平或延迟明显增大，就减小处理强度。")
     if page == "data":
-        automatic = state.get("identification_method", "auto") == "auto"
+        method = state.get("identification_method", "auto")
+        automatic = method == "auto"
+        step_method = method in ("step_63", "step_peak", "step")
         minimum = 60 if automatic else 30
         enough = loaded and has_input and samples >= minimum
+        excitation = "一个有前后稳态的开环阶跃" if step_method else "多次输入变化"
+        replay = ("读响应特征，把同输入的模型曲线与实测叠图。"
+                  if step_method else "检查留出段自由回放和模型参数。")
         return GuideContent("模型辨识", (
-            _step("01 检查输入与区间", f"至少 {minimum} 点、输入多次变化；默认用原始 y。" if has_input else "当前缺少实际输入 u；目标 r 不能代替。",
+            _step("01 检查输入与区间", f"至少 {minimum} 点，包含{excitation}；默认用原始 y。" if has_input else "当前缺少实际输入 u；目标 r 不能代替。",
                   "back_data", "回数据处理", enough),
-            _step("02 比较候选与回放", "比较一阶、二阶、积分惯性与双积分。" if automatic else "检查留出段回放，别只看单步预测。",
-                  "fit_model", "运行模型辨识", fitted, enough),
+            _step("02 估计参数与回放", replay, "fit_model", "运行模型辨识", fitted, enough),
             _step("03 应用选型与控制器", "检查推荐控制器、初始状态与输入限幅，再应用。" if transferable else "误差接近、激励不足或映射失败时先补数据。",
                   "transfer_model", "应用到第 4 步", bool(state.get("id_transfer_applied", False)), transferable),
-        ), "第 3 步：看候选比较和完整回放，再选对象与控制器；留出数据参与选型，仍需新记录复核。",
-           "停止条件：不能可靠区分候选或误差大时，回第 1 步补充不同输入的记录。")
+        ), "第 3 步：从电机方程确定模型结构。用开环阶跃或实测 Bode 分析动态，再拿另一份记录复验。",
+           "回放有偏差时，检查输入输出时间对齐、模型阶次和时延。")
     if page == "sim":
         method = state.get("controller", "pid")
         tip = {"pid": "先调 Kp，再用 Ki 减小稳态误差；少量 Kd 抑制超调。",

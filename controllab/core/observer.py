@@ -265,6 +265,11 @@ class StateObserver:
             self._p = np.eye(self.n)
             self._last_gain = self._gain.ravel().copy()
 
+    @property
+    def predicted_state(self):
+        """Prior for the current sample, before consuming its measurement."""
+        return self._x.copy()
+
     def update(self, u, y):
         """Consume one sample and return the estimated ``(y_hat, v_hat)``.
 

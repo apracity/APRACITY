@@ -511,7 +511,7 @@ class WorkflowUITests(unittest.TestCase):
         findings = []
         for width, height in ((1460, 940), (1180, 760)):
             app.geometry(f"{width}x{height}")
-            app.update()
+            pump(app, lambda: not app.host.busy)
             for page in app.pages:
                 app.show_page(page)
                 if page == "sim":
@@ -560,7 +560,7 @@ class WorkflowUITests(unittest.TestCase):
         (OUT/"layout_findings.json").write_text(json.dumps(findings, ensure_ascii=False, indent=2), encoding="utf-8")
         app.geometry("1460x940")
         app.show_page("signal")
-        app.update()
+        pump(app, lambda: not app.host.busy)
         self.assertEqual(findings, [], "Clipped controls or toolbar bounds; see layout_findings.json")
 
     @staticmethod

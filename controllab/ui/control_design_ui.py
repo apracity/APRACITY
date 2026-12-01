@@ -5,6 +5,8 @@ import queue
 import threading
 import tkinter as tk
 from tkinter import ttk, filedialog
+
+from controllab.ui.parameter_slider import NumericInput, SliderRange
 from pathlib import Path
 import numpy as np
 from controllab.core.classical_design import design_compensator, uncertainty_scan, recommend_under_variation
@@ -36,7 +38,8 @@ class ControlDesignPanel(ttk.Frame):
         ttk.Combobox(row, textvariable=self.mode, values=("p", "lead", "lag"), state="readonly", width=7).pack(side="left")
         for key, title in (("gain", "K"), ("zero_hz", "原型零点 Hz"), ("pole_hz", "原型极点 Hz"), ("maximum_gain", "轨迹最大K")):
             ttk.Label(row, text=title).pack(side="left", padx=(7, 2))
-            ttk.Spinbox(row, textvariable=self.parameters[key], from_=0, to=1000, increment=.1, width=6).pack(side="left")
+            minimum = 0 if key == "gain" else .001
+            NumericInput(row, self.parameters[key], SliderRange(minimum, 1000, bend=.1), width=6).pack(side="left")
         actions = ttk.Frame(design)
         actions.pack(fill="x", pady=4)
         ttk.Button(actions, text="读取当前模型并计算", command=self.start_design).pack(side="left")
@@ -57,9 +60,10 @@ class ControlDesignPanel(ttk.Frame):
         self.spread, self.delay_extra = tk.StringVar(value="20"), tk.StringVar(value="0.02")
         row = ttk.Frame(robust)
         row.pack(fill="x", pady=5)
-        for title, var in (("K与动态参数 ±%", self.spread), ("时延附加 ±s", self.delay_extra)):
+        for title, var, limits in (("K与动态参数 ±%", self.spread, SliderRange(0, 80, 1)),
+                                   ("时延附加 ±s", self.delay_extra, SliderRange(0, 1, .001))):
             ttk.Label(row, text=title).pack(side="left", padx=5)
-            ttk.Entry(row, textvariable=var, width=8).pack(side="left")
+            NumericInput(row, var, limits).pack(side="left")
         ttk.Button(row, text="按当前控制器复验", command=self.start_scan).pack(side="left", padx=5)
         ttk.Button(row, text="取消", command=self.cancel_event.set).pack(side="left")
         recommendations = ttk.Frame(robust)

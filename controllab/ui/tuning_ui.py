@@ -10,6 +10,8 @@ import tkinter as tk
 from dataclasses import asdict
 from pathlib import Path
 from tkinter import filedialog, ttk
+
+from controllab.ui.parameter_slider import NumericInput, SliderRange
 from controllab.ui.cached_notebook import CachedNotebook
 
 from controllab.core.control_core import Config, SimulationCancelled
@@ -43,9 +45,13 @@ class TuningPanel(ttk.Frame):
         conditions.pack(fill="x")
         ttk.Label(conditions, text="调节目标", style="Card.TLabel").pack(side="left", padx=(0, 6))
         ttk.Combobox(conditions, textvariable=self.goal, values=list(self.GOALS.values()), state="readonly", width=13).pack(side="left")
-        for title_text, var, width in (("增量目标", self.target, 8), ("实际输入限幅 ±U", self.limit, 8), ("评价时长 / s", self.duration, 8)):
+        for title_text, var, limits in (
+            ("增量目标", self.target, SliderRange(-10000, 10000, bend=.4)),
+            ("实际输入限幅 ±U", self.limit, SliderRange(.001, 10000, bend=.1)),
+            ("评价时长 / s", self.duration, SliderRange(.1, 120, .1)),
+        ):
             ttk.Label(conditions, text=title_text, style="Card.TLabel").pack(side="left", padx=(14, 5))
-            ttk.Entry(conditions, textvariable=var, width=width, justify="right").pack(side="left")
+            NumericInput(conditions, var, limits).pack(side="left")
         actions = ttk.Frame(top, style="Card.TFrame")
         actions.pack(fill="x", pady=(10, 0))
         self.start_button = ttk.Button(actions, text="计算推荐参数", command=self.start, style="Accent.TButton")

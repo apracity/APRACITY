@@ -10,17 +10,27 @@ import tkinter as tk
 from dataclasses import asdict
 from pathlib import Path
 from tkinter import filedialog, ttk
+
+from controllab.ui.parameter_slider import NumericInput, SliderRange
 import numpy as np
 from controllab.ui.cached_notebook import CachedNotebook
 
-from controllab.core.control_core import CONTROLLERS, MODELS, SimulationCancelled, read_csv
+from controllab.core.control_core import CONTROLLERS, MODELS, SimulationCancelled, read_csv, step_onset
 from controllab.core.experiment_design import excitation_plan
-from controllab.core.model_identification import identify_model
+from controllab.core.model_identification import PHYSICAL_REPLAY_METHODS, TEXTBOOK_METHODS, identify_model
 from controllab.core.model_validation import validate_independent
+from controllab.core.textbook_identification import step_demo, sweep_demo
+from controllab.ui.textbook_identification_ui import MeasuredFrequencyPanel, MotorModelPanel
 
 
 class IdentificationPanel(ttk.Frame):
-    METHODS = {"auto": "自动比较：四类对象模型", "arx": "ARX：一阶离散模型", "step": "阶跃法：K / τ / L"}
+    METHODS = {
+        "step_63": "一阶阶跃：63.2% 交点",
+        "step_peak": "二阶阶跃：超调与首峰",
+        "step": "一阶带时延：K / τ / L",
+        "arx": "最小二乘 ARX：一阶",
+        "auto": "自动比较：四类对象模型",
+    }
 
     def __init__(self, parent, plot_class, colors, font, status, on_apply, on_import, on_tuning=None):
         super().__init__(parent)
@@ -33,6 +43,7 @@ class IdentificationPanel(ttk.Frame):
         self._validation_thread = None
         self._validation_results = queue.Queue()
         self._generation, self._closed = 0, False
+        self._variable_traces = []
         self._fit_thread = None
         self._fit_cancel = None
         self._results = queue.Queue()
@@ -41,15 +52,21 @@ class IdentificationPanel(ttk.Frame):
         self.start, self.end = tk.StringVar(), tk.StringVar()
         self.processed = tk.BooleanVar(value=False)
         self.open_loop = tk.BooleanVar(value=False)
-        self.name = tk.StringVar(value="从第 1 步送入数据；辨识必须含实际输入 u。")
-        self.note = tk.StringVar(value="先检查输入是否有足够变化，再拟合模型。目标 r 不能替代实际输入 u。")
-        self.scores = tk.StringVar(value="训练误差 —     验证误差 —     模型参数 —")
-        self.recommendation = tk.StringVar(value="自动比较一阶、二阶、积分惯性与双积分对象，再给出可用控制器。")
+        self.name = tk.StringVar(value="从「数据处理」送入记录；辨识必须含实际输入 u。")
+        self.note = tk.StringVar(value="导入开环记录后，按响应形状选择一阶、二阶或带时延模型。")
+        self.scores = tk.StringVar(value="回放误差 —     模型参数 —")
+        self.recommendation = tk.StringVar(value="等待阶跃或多次激励记录。")
         self.application_note = tk.StringVar(value="先导入实际输入 u 与测量 y，再运行辨识。")
         bar = ttk.Frame(self)
         bar.pack(fill="x", pady=(0, 10))
         ttk.Button(bar, text="返回数据处理", command=on_import).pack(side="left")
-        ttk.Button(bar, text="载入开环辨识示例", command=self.load_demo).pack(side="left", padx=8)
+        examples = ttk.Menubutton(bar, text="阶跃示例")
+        menu = tk.Menu(examples, tearoff=False)
+        for method in ("step_63", "step_peak", "step"):
+            menu.add_command(label=self.METHODS[method], command=lambda key=method: self.load_step_demo(key))
+        examples.configure(menu=menu)
+        examples.pack(side="left", padx=8)
+        ttk.Button(bar, text="多阶跃示例", command=self.load_demo).pack(side="left")
         self.transfer_button = ttk.Button(bar, text="应用到控制调试", command=self.transfer, style="Accent.TButton", state="disabled")
         self.transfer_button.pack(side="right")
         self.auto_button = ttk.Button(bar, text="推荐 PI / PID 参数", command=on_tuning or (lambda: None), state="disabled")
@@ -63,20 +80,25 @@ class IdentificationPanel(ttk.Frame):
         row.pack(fill="x")
         box = self.method_box = ttk.Combobox(row, values=list(self.METHODS.values()), textvariable=self.method, state="readonly", width=27)
         box.pack(side="left")
-        box.bind("<<ComboboxSelected>>", self.invalidate)
-        ttk.Label(row, text="最大延迟 / 点", style="Card.TLabel").pack(side="left", padx=(14, 5))
-        ttk.Entry(row, textvariable=self.max_delay, width=5).pack(side="left")
+        box.bind("<<ComboboxSelected>>", self.change_method)
+        self.delay_controls = ttk.Frame(row, style="Card.TFrame")
+        self.delay_controls.pack(side="left", padx=(14, 0))
+        ttk.Label(self.delay_controls, text="最大延迟 / 点", style="Card.TLabel").pack(side="left", padx=(0, 5))
+        NumericInput(self.delay_controls, self.max_delay, SliderRange(0, 30, 1), width=5).pack(side="left")
         self.cancel_button = ttk.Button(row, text="取消", command=self.cancel, width=5, state="disabled")
         self.cancel_button.pack(side="right", padx=(8, 0))
         self.fit_button = ttk.Button(row, text="运行辨识", style="Accent.TButton", command=lambda: self.fit(background=True))
         self.fit_button.pack(side="right")
         options = ttk.Frame(controls, style="Card.TFrame")
         options.pack(fill="x", pady=(10, 0))
+        self.interval_sliders = []
         for title, var in (("起点 / s", self.start), ("终点 / s", self.end)):
             ttk.Label(options, text=title, style="Card.TLabel").pack(side="left", padx=(0, 4))
-            ttk.Entry(options, textvariable=var, width=8).pack(side="left", padx=(0, 10))
+            field = NumericInput(options, var, SliderRange(0, 1, .001))
+            field.pack(side="left", padx=(0, 10))
+            self.interval_sliders.append(field.slider)
         ttk.Checkbutton(options, text="使用处理后的 y", variable=self.processed, command=self.invalidate).pack(side="left")
-        ttk.Checkbutton(options, text="开环 / 外部激励记录", variable=self.open_loop, command=self.invalidate).pack(side="left", padx=10)
+        ttk.Checkbutton(options, text="开环 / 外部激励记录", variable=self.open_loop).pack(side="left", padx=10)
         self.score_label = ttk.Label(self, textvariable=self.scores, font=("Consolas", 11), foreground=colors["ink"])
         self.score_label.pack(fill="x", pady=(0, 10))
         self.recommendation_label = ttk.Label(self, textvariable=self.recommendation, foreground=colors["ink"], font=(font, 10, "bold"))
@@ -86,9 +108,21 @@ class IdentificationPanel(ttk.Frame):
         self.note_label.pack(fill="x", pady=(0, 8))
         self.notebook = CachedNotebook(self)
         self.notebook.pack(fill="both", expand=True)
-        plots, comparison = ttk.Frame(self.notebook), ttk.Frame(self.notebook)
-        self.notebook.add(plots, text="实测输出、模型回放与输入")
-        self.notebook.add(comparison, text="候选比较与应用依据")
+        motor, plots, frequency, comparison = (ttk.Frame(self.notebook) for _ in range(4))
+        self._fit_panes = {str(plots), str(comparison)}
+        self.plot_pane = plots
+        self.frequency_pane = frequency
+        self.notebook.add(motor, text="电机模型")
+        self.notebook.add(plots, text="阶跃与回放")
+        self.notebook.add(frequency, text="实测 Bode")
+        self.motor_panel = MotorModelPanel(motor, plot_class, colors)
+        self.motor_panel.pack(fill="both", expand=True)
+        self.frequency_panel = MeasuredFrequencyPanel(
+            frequency, colors, lambda: self.selected_data(raw=True), self.open_loop,
+            self.start, self.end, self.load_sweep_demo,
+        )
+        self.frequency_panel.pack(fill="both", expand=True)
+        self.interval_sliders.extend(self.frequency_panel.interval_sliders)
         plots.columnconfigure(0, weight=1)
         plots.rowconfigure(0, weight=3, minsize=120)
         plots.rowconfigure(1, weight=2, minsize=105)
@@ -127,18 +161,35 @@ class IdentificationPanel(ttk.Frame):
         self.detail_text.configure(yscrollcommand=detail_scroll.set)
         self.build_planning(plot_class)
         self.build_validation(plot_class)
+        self.notebook.add(comparison, text="模型详情")
         self._fit_only = (controls, self.score_label, self.recommendation_label, self.note_label)
         self._fit_pack = {widget: widget.pack_info() for widget in self._fit_only}
         self.notebook.bind("<<NotebookTabChanged>>", self.show_fit_controls, add="+")
         self._candidates = []
-        self.note.trace_add("write", lambda *_: self.show_candidate())
+        self.watch_variable(self.note, lambda *_: self.show_candidate())
         self.bind("<Configure>", self.resize_notes)
-        for var in (self.max_delay, self.start, self.end):
-            var.trace_add("write", lambda *_: self.invalidate())
+        for var in (self.max_delay, self.start, self.end, self.open_loop):
+            self.watch_variable(var, lambda *_: self.invalidate(redraw=False))
+        for var in (self.start, self.end, self.open_loop):
+            self.watch_variable(var, self.frequency_panel.invalidate)
         self._poll_id = self.after(80, self.poll)
+        self.show_fit_controls()
+
+    def watch_variable(self, variable, callback):
+        self._variable_traces.append((variable, variable.trace_add("write", callback)))
+
+    def change_method(self, event=None):
+        self.show_delay_controls()
+        self.invalidate()
+
+    def show_delay_controls(self):
+        if self.method.get() in (self.METHODS["auto"], self.METHODS["arx"]):
+            self.delay_controls.pack(side="left", padx=(14, 0))
+        else:
+            self.delay_controls.pack_forget()
 
     def show_fit_controls(self, event=None):
-        fitting = self.notebook.index(self.notebook.select()) < 2
+        fitting = self.notebook.select() in self._fit_panes
         for widget in self._fit_only:
             if fitting:
                 widget.pack(**self._fit_pack[widget], before=self.notebook)
@@ -149,7 +200,8 @@ class IdentificationPanel(ttk.Frame):
         for label in (self.note_label, self.plan_info_label, self.validation_info_label):
             label.configure(wraplength=max(350, event.width-20))
 
-    def invalidate(self, *_):
+    def invalidate(self, *_, redraw=True):
+        had_model = self.result is not None
         self._generation += 1
         if self._fit_cancel is not None:
             self._fit_cancel.set()
@@ -158,29 +210,52 @@ class IdentificationPanel(ttk.Frame):
         self.transfer_button.configure(state="disabled")
         self.auto_button.configure(state="disabled")
         self.scores.set("参数或区间已修改，请重新辨识。")
-        self.recommendation.set("等待新的模型比较结果。")
-        self.application_note.set("修改数据、算法或时间区间后，旧模型不能继续应用。")
+        self.recommendation.set("等待新的模型回放结果。")
+        self.application_note.set(self.method_instructions())
         self._candidates = []
         self.candidate_table.delete(*self.candidate_table.get_children())
-        self.note.set("参数或区间已修改，请重新辨识并核对模型回放。")
-        if self.dataset:
+        self.note.set(self.method_instructions())
+        if self.dataset and (redraw or had_model):
             self.draw()
+
+    def method_instructions(self):
+        return {
+            self.METHODS["step_63"]: "选取一个有前后稳态的开环阶跃，读取 63.2% 交点，随后核对同输入回放。",
+            self.METHODS["step_peak"]: "选取含衰减超调的开环阶跃，用超调量和第一峰估计阻尼比和自然频率。",
+            self.METHODS["step"]: "当起步有可见滞后，从 28.3% 和 63.2% 交点估计一阶时间常数和时延。",
+            self.METHODS["arx"]: "对等间隔 u/y 做一阶最小二乘拟合，另用留出段核对回放。",
+            self.METHODS["auto"]: "自动比较需要至少 60 点和多次输入变化；用另一份采集记录复核。",
+        }.get(self.method.get(), "")
 
     def set_data(self, dataset):
         self.dataset = dict(dataset)
         self.processed.set(False)
         self.open_loop.set(False)
+        inputs = dataset.get("u")
+        if inputs is not None and self.method.get() in (self.METHODS["auto"], self.METHODS["step_63"], self.METHODS["step_peak"]):
+            try:
+                step_onset(inputs)
+            except ValueError:
+                self.method.set(self.METHODS["auto"])
+            else:
+                if self.method.get() == self.METHODS["auto"]:
+                    self.method.set(self.METHODS["step_63"])
+        self.show_delay_controls()
+        self.notebook.select(self.plot_pane)
+        limits = SliderRange(float(dataset["t"][0]), float(dataset["t"][-1]), .001)
+        for slider in self.interval_sliders:
+            slider.set_limits(limits)
         self.start.set(str(dataset["t"][0]))
         self.end.set(str(dataset["t"][-1]))
         self.invalidate()
         has_input = dataset.get("u") is not None
-        self.name.set(f"{dataset.get('name', '采样记录')}  /  {len(dataset['t']):,} 点  /  " + ("含实际输入 u" if has_input else "缺少实际输入 u，请回第 1 步映射输入列"))
-        self.application_note.set("自动比较至少需要 60 点及多次变化的输入；目标 r 不能代替实际输入 u。")
+        self.name.set(f"{dataset.get('name', '采样记录')}  /  {len(dataset['t']):,} 点  /  " + ("含实际输入 u" if has_input else "缺少实际输入 u，请回「数据处理」映射输入列"))
+        self.frequency_panel.set_record(dataset["t"])
         processing = dataset.get("processing")
         if isinstance(processing, dict) and processing.get("fourier_offline"):
             self.application_note.set("当前 y 是傅里叶离线重建，拟合不能代替原始记录验证；使用了未来样本，不代表设备实时滤波。去均值后请核对工作点与目标坐标。")
-        self.note.set("默认比较一阶、二阶、积分惯性与双积分对象，使用原始 y。训练段拟合、留出段比较回放，选型仍需新数据复核。\n"
-                      "滚轮缩放、拖拽选区；双击恢复。闭环含噪数据可能有偏。候选误差接近或激励不足时，不直接应用。")
+        self.note.set(self.method_instructions() + "\n用实测 u 与原始 y 核对。滚轮缩放、拖拽选区，双击恢复。"
+                      "模型估计后，在独立复验页用另一组采样记录回放。")
         self.output_plot.reset_view()
         self.input_plot.reset_view()
         self.draw()
@@ -188,18 +263,19 @@ class IdentificationPanel(ttk.Frame):
     def clear(self):
         self.dataset = self.result = self.fit_data = None
         self.invalidate()
-        self.name.set("从第 1 步送入数据；辨识必须含实际输入 u。")
+        self.name.set("从「数据处理」送入记录；辨识必须含实际输入 u。")
         self.scores.set("训练误差 —     验证误差 —     模型参数 —")
         self.note.set("请先导入数据。目标 r 不能替代实际输入 u。")
         self.application_note.set("先导入实际输入 u 与测量 y，再运行辨识。")
         self.output_plot.set_data([])
         self.input_plot.set_data([])
+        self.frequency_panel.clear()
 
     def select_range(self, bounds):
         self.start.set(f"{bounds[0]:.9g}")
         self.end.set(f"{bounds[1]:.9g}")
 
-    def selected_data(self):
+    def selected_data(self, *, raw=False):
         data = self.dataset
         if not data or data.get("u") is None:
             raise ValueError("辨识需要实际施加输入 u。请先在数据处理中选择输入列，或使用含 u 的串口记录。")
@@ -209,7 +285,7 @@ class IdentificationPanel(ttk.Frame):
         indices = [i for i, t in enumerate(data["t"]) if start <= t <= end]
         if len(indices) < 30:
             raise ValueError("辨识区间至少需要 30 个采样点。")
-        key = "signal" if self.processed.get() else "raw_signal"
+        key = "signal" if self.processed.get() and not raw else "raw_signal"
         ys = data.get(key, data["signal"])
         return {"t": [data["t"][i] for i in indices], "u": [data["u"][i] for i in indices],
                 "y": [ys[i] for i in indices]}
@@ -222,11 +298,11 @@ class IdentificationPanel(ttk.Frame):
         try:
             record = self.selected_data()
             method = next(k for k, value in self.METHODS.items() if value == self.method.get())
-            if method == "step" and not self.open_loop.get():
+            if method in TEXTBOOK_METHODS | {"step"} and not self.open_loop.get():
                 raise ValueError("阶跃法需要开环输入阶跃和稳定平台。请核对记录后勾选开环实验。")
             if method == "auto" and len(record["t"]) < 60:
                 raise ValueError("自动比较至少需要 60 个采样点，并包含多次输入变化。")
-            delay = float(self.max_delay.get())
+            delay = float(self.max_delay.get()) if method in ("auto", "arx") else 0.
             if not delay.is_integer() or not 0 <= delay <= 30:
                 raise ValueError("最大延迟应为 0～30 之间的整数采样点。")
         except (ValueError, TypeError, KeyError, IndexError, StopIteration) as exc:
@@ -234,10 +310,11 @@ class IdentificationPanel(ttk.Frame):
             self.application_note.set("未开始：" + str(exc))
             self.status.set("辨识未开始：" + str(exc))
             return False
+        self.notebook.select(self.plot_pane)
         generation = self._generation
         cancel = self._fit_cancel = threading.Event()
         self.cancel_button.configure(state="normal")
-        self.application_note.set("正在后台比较模型；完成后先看回放和候选差异，再应用到控制。")
+        self.application_note.set("正在估计参数并用实际输入 u 回放模型…")
         self.status.set("正在辨识模型…")
         def compute():
             try:
@@ -248,9 +325,11 @@ class IdentificationPanel(ttk.Frame):
             except Exception as exc:
                 return None, str(exc)
         if background:
+            results = self._results
+
             def work():
                 result, error = compute()
-                self._results.put((generation, record, result, error))
+                results.put((generation, record, result, error))
             self.fit_button.configure(state="disabled")
             self._fit_thread = threading.Thread(target=work, daemon=True)
             self._fit_thread.start()
@@ -303,8 +382,13 @@ class IdentificationPanel(ttk.Frame):
         def number(key):
             value = stats.get(key)
             return "—" if value is None else f"{value:.4g}"
-        self.scores.set(f"训练 RMSE {number('train_rmse')}    验证 RMSE {number('validation_rmse')}    "
-                        + self.model_parameters(result))
+        if stats.get("method") in TEXTBOOK_METHODS:
+            score = f"整段回放 RMSE {number('replay_rmse')}    回放 R² {number('replay_r2')}"
+        elif stats.get("method") == "step":
+            score = f"前段回放 RMSE {number('train_rmse')}    后段回放 RMSE {number('validation_rmse')}"
+        else:
+            score = f"训练 RMSE {number('train_rmse')}    留出 RMSE {number('validation_rmse')}"
+        self.scores.set(score + "    " + self.model_parameters(result))
         warnings = []
         if self.processed.get():
             warnings.append("当前拟合的是处理后的信号，不能直接当作原始对象模型。")
@@ -327,14 +411,14 @@ class IdentificationPanel(ttk.Frame):
             self.recommendation.set(f"候选对象：{kind}  /  暂不自动应用")
             self.application_note.set("不能直接应用：" + "；".join(reasons or ["模型或验证条件未满足。请检查候选比较。"] ))
             warnings.extend(reasons)
-        if result.model_kind != "first":
-            warnings.append("一阶对象的 PI / PID 搜索不适用于当前模板。这里的 PID、串级或 PD 建议来自模板规则与闭环响应核查，可先应用到控制调试。")
+        if result.model_kind != "first" and config:
+            warnings.append("控制参数来自当前模型的闭环仿真，请先在控制调试中核查。")
         self.note.set(result.explanation + "\n" + " ".join(warnings))
         self.transfer_button.configure(state="normal" if self.can_transfer(result) else "disabled")
         self.auto_button.configure(state="normal" if self.can_transfer(result) and result.model_kind == "first"
                                    and result.stats.get("method") in ("arx", "auto") else "disabled")
         self.show_candidates(result)
-        self.status.set("模型辨识完成；请检查回放曲线和验证误差。")
+        self.status.set("模型辨识完成；请检查同输入回放，再用新记录复验。")
         self.draw()
 
     def draw(self):
@@ -345,20 +429,26 @@ class IdentificationPanel(ttk.Frame):
         series = [("辨识用 y", self.colors["blue"], data["t"], ys, False)]
         if self.result and self.fit_data:
             series.append(("模型回放", self.colors["orange"], self.fit_data["t"], self.result.fit_y, True))
+            features = self.result.stats
+            if "landmark_t_s" in features:
+                x = features["landmark_t_s"]
+                series.append((features["landmark_label"], self.colors["purple"], (x, x),
+                               (features["output_initial"], features["landmark_y"]), True))
         self.output_plot.set_data(series)
         self.input_plot.set_data([("实际 u", self.colors["green"], data["t"], data["u"], False)] if data.get("u") is not None else [])
 
     def transfer(self):
         if self.result and self.can_transfer(self.result):
             return self.on_apply(self.result, self.fit_data, self.processed.get())
-        self.status.set("当前模型不能直接应用，请查看候选比较中的原因。")
+        self.status.set("当前模型暂不能应用，请查看模型详情。")
         return False
 
     @staticmethod
     def can_transfer(result):
         if not result.transferable or result.stats.get("ambiguous", False):
             return False
-        return result.stats.get("method") != "auto" or bool(getattr(result, "recommended_config", {}))
+        return (result.stats.get("method") not in PHYSICAL_REPLAY_METHODS
+                or bool(getattr(result, "recommended_config", {})))
 
     @staticmethod
     def model_parameters(model):
@@ -382,23 +472,35 @@ class IdentificationPanel(ttk.Frame):
         reasons = list(result.stats.get("rejection_reasons", []) or [])
         if result.stats.get("ambiguous"):
             reasons.insert(0, "候选模型误差接近，现有数据不足以可靠区分。")
-        if result.stats.get("method") == "auto" and result.transferable and not getattr(result, "recommended_config", {}):
+        if (result.stats.get("method") in PHYSICAL_REPLAY_METHODS and result.transferable
+                and not getattr(result, "recommended_config", {})):
             reasons.append("尚未得到可验证的控制参数配置。")
         if not result.transferable and not reasons:
             reasons.append("模型映射、输入激励或回放误差未通过检查。")
         return list(dict.fromkeys(str(reason) for reason in reasons))
 
     def show_candidates(self, result):
+        stats = result.stats
+        textbook = stats.get("method") in TEXTBOOK_METHODS
+        step = stats.get("method") == "step"
+        titles = (("整段回放 RMSE", "峰值误差 %", "回放 R²") if textbook else
+                  ("前段回放 RMSE", "后段回放 RMSE", "后段回放 R²") if step else
+                  ("训练 RMSE", "留出 RMSE", "留出 R²"))
+        for key, title in zip(("train", "validation", "r2"), titles):
+            self.candidate_table.heading(key, text=title)
         self._candidates = list(getattr(result, "candidates", []) or [])
         if not self._candidates:
             self._candidates = [{"model_kind": result.model_kind, "label": MODELS.get(result.model_kind, result.model_kind),
-                "gain": result.gain, "tau": result.tau, "delay": result.delay,
-                "train_rmse": result.stats.get("train_rmse"), "validation_rmse": result.stats.get("validation_rmse"),
-                "validation_r2": result.stats.get("validation_r2"), "transferable": result.transferable,
+                "gain": result.gain, "tau": result.tau, "delay": result.delay, "wn": result.wn, "zeta": result.zeta,
+                "train_rmse": stats.get("train_rmse"), "validation_rmse": stats.get("validation_rmse"),
+                "validation_r2": stats.get("validation_r2"), "replay_rmse": stats.get("replay_rmse"),
+                "replay_r2": stats.get("replay_r2"), "peak_error_percent": stats.get("peak_error_percent"),
+                "transferable": result.transferable,
                 "rejection_reason": "；".join(self.application_reasons(result))}]
         self.candidate_table.delete(*self.candidate_table.get_children())
         def fmt(value):
             return "—" if value is None else f"{value:.4g}"
+        fields = ("replay_rmse", "peak_error_percent", "replay_r2") if textbook else ("train_rmse", "validation_rmse", "validation_r2")
         for index, candidate in enumerate(self._candidates):
             state = ("拟合通过" if candidate.get("transferable") else
                      candidate.get("rejection_reason") or "仅供比较，需补充验证")
@@ -406,8 +508,7 @@ class IdentificationPanel(ttk.Frame):
                 state = "当前选择 / " + state
             self.candidate_table.insert("", "end", iid=str(index), values=(
                 candidate.get("label", MODELS.get(candidate.get("model_kind"), candidate.get("model_kind", "候选"))),
-                fmt(candidate.get("train_rmse")), fmt(candidate.get("validation_rmse")),
-                fmt(candidate.get("validation_r2")), self.model_parameters(candidate), state))
+                *(fmt(candidate.get(key)) for key in fields), self.model_parameters(candidate), state))
         self.show_candidate()
 
     def show_candidate(self, event=None):
@@ -423,36 +524,65 @@ class IdentificationPanel(ttk.Frame):
 
     def build_planning(self, plot_class):
         pane = ttk.Frame(self.notebook)
-        self.notebook.add(pane, text="实验输入规划")
-        self.plan_kind = tk.StringVar(value="多阶跃")
+        self.notebook.insert(1, pane, text="实验输入规划")
+        self.plan_kinds = {"单阶跃": "step", "稳态正弦": "sine", "线性扫频": "chirp",
+                           "多阶跃": "multistep", "伪随机二值": "prbs"}
+        self.plan_kind = tk.StringVar(value="单阶跃")
         self.plan_values = {key: tk.StringVar(value=value) for key, value in
                             (("duration", "12"), ("dt", "0.02"), ("amplitude", "1"), ("bias", "0"),
                              ("hold", "0.6"), ("f_start", "0.2"), ("f_end", "5"))}
         row = ttk.Frame(pane)
         row.pack(fill="x", pady=(8, 4))
-        ttk.Combobox(row, textvariable=self.plan_kind, state="readonly", width=16,
-                     values=("多阶跃", "伪随机二值", "线性扫频")).pack(side="left", padx=(0, 8))
-        for key, title in (("duration", "时长/s"), ("dt", "采样周期/s"), ("amplitude", "幅值")):
+        kinds = ttk.Combobox(row, textvariable=self.plan_kind, state="readonly", width=13,
+                             values=list(self.plan_kinds))
+        kinds.pack(side="left", padx=(0, 8))
+        kinds.bind("<<ComboboxSelected>>", lambda event: self.generate_plan())
+        for key, title, limits in (
+            ("duration", "时长/s", SliderRange(.1, 3600, bend=1)),
+            ("dt", "采样周期/s", SliderRange(1e-5, 10, bend=.001)),
+            ("amplitude", "幅值", SliderRange(.001, 1000, bend=.1)),
+        ):
             ttk.Label(row, text=title).pack(side="left", padx=(0, 4))
-            ttk.Entry(row, textvariable=self.plan_values[key], width=8).pack(side="left", padx=(0, 8))
+            NumericInput(row, self.plan_values[key], limits).pack(side="left", padx=(0, 8))
         ttk.Button(row, text="更新规划", command=self.generate_plan).pack(side="right")
         row = ttk.Frame(pane)
         row.pack(fill="x", pady=(0, 6))
-        for key, title in (("bias", "偏置"), ("hold", "保持/s"), ("f_start", "扫频起点/Hz"), ("f_end", "终点/Hz")):
-            ttk.Label(row, text=title).pack(side="left", padx=(0, 4))
-            ttk.Entry(row, textvariable=self.plan_values[key], width=7).pack(side="left", padx=(0, 8))
+        self.plan_fields = {}
+        for key, title, limits in (
+            ("bias", "偏置", SliderRange(-1000, 1000, bend=.1)),
+            ("hold", "保持/s", SliderRange(.001, 100, bend=.1)),
+            ("f_start", "扫频起点/Hz", SliderRange(.001, 100, bend=.05)),
+            ("f_end", "终点/Hz", SliderRange(.001, 100, bend=.05)),
+        ):
+            field = ttk.Frame(row)
+            label = ttk.Label(field, text=title)
+            label.pack(side="left", padx=(0, 4))
+            NumericInput(field, self.plan_values[key], limits, width=7).pack(side="left")
+            self.plan_fields[key] = field, label
         ttk.Button(row, text="导出输入 CSV", command=self.export_plan).pack(side="right")
-        self.plan_info = tk.StringVar(value="多阶跃和二值输入使用保持时间；线性扫频使用起止频率。幅值为偏置两侧的最大变化量。")
+        self.plan_info = tk.StringVar()
         self.plan_info_label = ttk.Label(pane, textvariable=self.plan_info, wraplength=970, foreground=self.colors["muted"])
         self.plan_info_label.pack(fill="x", pady=(0, 6))
-        self.plan_plot = plot_class(pane, "拟施加输入 u（不是测得响应）", "设备输入单位", height=220)
+        self.plan_plot = plot_class(pane, "拟施加输入 u", "设备输入单位", height=220)
         self.plan_plot.pack(fill="both", expand=True)
         self.generate_plan()
 
     def generate_plan(self):
         try:
-            kind = {"多阶跃": "multistep", "伪随机二值": "prbs", "线性扫频": "chirp"}[self.plan_kind.get()]
-            params = {key: float(value.get()) for key, value in self.plan_values.items()}
+            kind = self.plan_kinds[self.plan_kind.get()]
+            visible = {"step": ("hold",), "sine": ("f_start",), "chirp": ("f_start", "f_end"),
+                       "multistep": ("hold",), "prbs": ("hold",)}[kind]
+            for key, (field, label) in self.plan_fields.items():
+                if key == "hold":
+                    label.configure(text="阶跃时刻/s" if kind == "step" else "保持/s")
+                if key == "f_start":
+                    label.configure(text="正弦频率/Hz" if kind == "sine" else "扫频起点/Hz")
+                if key == "bias" or key in visible:
+                    field.pack(side="left", padx=(0, 8))
+                else:
+                    field.pack_forget()
+            params = {key: float(self.plan_values[key].get())
+                      for key in ("duration", "dt", "amplitude", "bias", *visible)}
             candidate = excitation_plan(kind=kind, **params)
             self.plan_result = candidate
             self.plan_plot.set_data([("输入规划", self.colors["green"], candidate["t"], candidate["u"], False)])
@@ -492,7 +622,7 @@ class IdentificationPanel(ttk.Frame):
                         command=self.clear_validation).pack(side="left", padx=8)
         self.validation_rate = tk.StringVar(value="0")
         ttk.Label(bar, text="非一阶初始变化率").pack(side="left")
-        ttk.Entry(bar, textvariable=self.validation_rate, width=7).pack(side="left", padx=5)
+        NumericInput(bar, self.validation_rate, SliderRange(-10000, 10000, bend=.1), width=7).pack(side="left", padx=5)
         self.validation_button = ttk.Button(bar, text="仅验证当前模型", command=lambda: self.validate_record(background=True), style="Accent.TButton")
         self.validation_button.pack(side="right")
         mapping = ttk.Frame(pane)
@@ -525,7 +655,7 @@ class IdentificationPanel(ttk.Frame):
         self.validation_acf.pack(fill="both", expand=True, pady=(0, 5))
         self.validation_cross = plot_class(correlations, "残差与过去输入的相关（闭环仅作线索）", "相关系数", x_name="lag", x_unit="点", height=150)
         self.validation_cross.pack(fill="both", expand=True)
-        self.validation_rate.trace_add("write", lambda *_: self.clear_validation())
+        self.watch_variable(self.validation_rate, lambda *_: self.clear_validation())
 
     def clear_validation(self):
         self._validation_generation += 1
@@ -534,7 +664,8 @@ class IdentificationPanel(ttk.Frame):
             return
         self.validation_info.set("等待固定模型与另一份记录复验；修改模型、列映射或初态后须重新验证。")
         for plot in (self.validation_output, self.validation_residual, self.validation_acf, self.validation_cross):
-            plot.set_data([])
+            if plot.series:
+                plot.set_data([])
 
     def load_validation_file(self, path=None):
         if path is None:
@@ -588,12 +719,14 @@ class IdentificationPanel(ttk.Frame):
                 generation = self._validation_generation
                 self.validation_button.configure(state="disabled")
                 self.validation_info.set("正在后台用固定模型回放独立记录；修改模型或映射将丢弃迟到结果。")
+                results = self._validation_results
+
                 def work():
                     try:
                         candidate, error = validate_independent(*arguments, **options), None
                     except Exception as exc:
                         candidate, error = None, str(exc)
-                    self._validation_results.put((generation, candidate, error, name))
+                    results.put((generation, candidate, error, name))
                 self._validation_thread = threading.Thread(target=work, daemon=True)
                 self._validation_thread.start()
             else:
@@ -630,6 +763,20 @@ class IdentificationPanel(ttk.Frame):
         self.note.set("已取消本次模型计算。重新运行后才可应用；不会采用迟到的计算结果。")
         self.status.set("已取消模型辨识。")
 
+    def load_step_demo(self, method):
+        self.set_data(step_demo(method))
+        self.method.set(self.METHODS[method])
+        self.open_loop.set(True)
+        self.change_method()
+        return self.fit(background=True)
+
+    def load_sweep_demo(self):
+        self.set_data(sweep_demo())
+        self.open_loop.set(True)
+        self.frequency_panel.select_sweep()
+        self.notebook.select(self.frequency_pane)
+        self.frequency_panel.calculate()
+
     def load_demo(self):
         t = [i * 0.02 for i in range(601)]
         u = [0.0 if i < 60 else (1.0 if i < 260 else (0.4 if i < 430 else 1.2)) for i in range(len(t))]
@@ -653,14 +800,25 @@ class IdentificationPanel(ttk.Frame):
             csv_path = Path(path).with_suffix(".csv")
             with csv_path.open("w", encoding="utf-8-sig", newline="") as stream:
                 writer = csv.writer(stream)
-                writer.writerow(("time_s", "u", "y", "model_y", "one_step_y"))
-                writer.writerows(zip(self.fit_data["t"], self.fit_data["u"], self.fit_data["y"], self.result.fit_y, self.result.one_step_y))
+                columns = ("time_s", "u", "y", "model_y")
+                series = (self.fit_data["t"], self.fit_data["u"], self.fit_data["y"], self.result.fit_y)
+                if self.result.one_step_y:
+                    columns += ("one_step_y",)
+                    series += (self.result.one_step_y,)
+                writer.writerow(columns)
+                writer.writerows(zip(*series))
             self.status.set("已导出辨识结果 JSON 和模型回放 CSV。")
         except (ValueError, OSError) as exc:
             self.status.set("导出失败：" + str(exc))
 
     def shutdown(self):
+        if self._closed:
+            return
         self._closed = True
+        for variable, trace in self._variable_traces:
+            variable.trace_remove("write", trace)
+        self._variable_traces.clear()
+        self.frequency_panel.shutdown()
         self._validation_generation += 1
         self._generation += 1
         if self._fit_cancel is not None:

@@ -87,7 +87,8 @@ class _FocusRegistry:
             for owner, reference in tuple(self._overlays.items()):
                 overlay = reference()
                 if (overlay is not None and str(owner) in ancestors and overlay.winfo_exists()
-                        and overlay.winfo_manager() and str(overlay) not in ancestors):
+                        and getattr(overlay, "visible", overlay.winfo_manager())
+                        and str(overlay) not in ancestors):
                     return False
             for notebook in tuple(self._notebooks):
                 if str(notebook) not in ancestors:

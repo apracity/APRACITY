@@ -10,6 +10,8 @@ import tkinter as tk
 from dataclasses import asdict
 from pathlib import Path
 from tkinter import filedialog, ttk
+
+from controllab.ui.parameter_slider import NumericInput, SliderRange
 from controllab.ui.cached_notebook import CachedNotebook
 
 from controllab.core.control_core import Config, SimulationCancelled
@@ -40,7 +42,7 @@ class HealthPanel(ttk.Frame):
         ttk.Combobox(row, textvariable=self.source, values=list(self.sources), width=19,
                      state="readonly" if len(self.sources) > 1 else "disabled").pack(side="left")
         ttk.Label(row, text="带宽 / Hz（可选）", style="Card.TLabel").pack(side="left", padx=(12, 5))
-        ttk.Entry(row, textvariable=self.bandwidth, width=9, justify="right").pack(side="left")
+        NumericInput(row, self.bandwidth, SliderRange(.001, 1000, bend=.05), width=9).pack(side="left")
         self.start_button = ttk.Button(row, text="体检并给出诊断" if diagnostics else "体检当前记录",
                                        command=self.start, style="Health.Accent.TButton")
         self.start_button.pack(side="left", padx=(12, 6))

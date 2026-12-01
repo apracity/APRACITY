@@ -8,6 +8,9 @@ import tkinter as tk
 from pathlib import Path
 from controllab.core.sample_metadata import validate_sequence, validate_transport_stats
 from tkinter import filedialog, messagebox, ttk
+
+from controllab.ui.loading import LatestCalculation, LoadingProgress
+from controllab.ui.parameter_slider import NumericInput, SliderRange
 from controllab.ui.cached_notebook import CachedNotebook
 
 import numpy as np
@@ -52,6 +55,8 @@ class SignalLab(ttk.Frame):
         self.on_health = on_health
         self.dataset = self.result = None
         self.pending = None
+        self.page_visible = True
+        self.calculation = LatestCalculation(self, self._analysis_finished)
         self.fourier_lab = None
         self.spectral_lab = None
         self.active_channel = tk.StringVar(value="")
@@ -68,10 +73,6 @@ class SignalLab(ttk.Frame):
         self.feedback = tk.StringVar(value="")
         self.stats_text = tk.StringVar(value="")
         self.auto = tk.BooleanVar(value=True)
-        exploration = ttk.Frame(self)
-        exploration.pack(fill="x", pady=(0, 6))
-        ttk.Button(exploration, text="傅里叶实验：叠加 · 旋转圆 · 分解重建", command=self.open_fourier).pack(side="left")
-        ttk.Button(exploration, text="频谱与噪声：窗 · Welch · 时频", command=self.open_spectral).pack(side="left", padx=5)
         self.channel_bar = ttk.Frame(self)
         ttk.Label(self.channel_bar, text="当前分析通道").pack(side="left")
         self.channel_box = ttk.Combobox(self.channel_bar, textvariable=self.active_channel, state="readonly", width=8)
@@ -82,12 +83,18 @@ class SignalLab(ttk.Frame):
         toolbar = ttk.Frame(self)
         toolbar.pack(fill="x", pady=(0, 12))
         ttk.Button(toolbar, text="导入数据", style="Accent.TButton", command=self.import_data).pack(side="left")
-        ttk.Button(toolbar, text="载入演示", command=self.load_demo).pack(side="left", padx=8)
+        advanced = ttk.Menubutton(toolbar, text="分析工具")
+        advanced.pack(side="left", padx=8)
+        self.analysis_menu = tk.Menu(advanced, tearoff=False)
+        for label, action in (("傅里叶实验", self.open_fourier), ("频谱与噪声", self.open_spectral),
+                              ("算法说明", self.show_details), ("载入演示", self.load_demo),
+                              ("导出曲线与参数", self.export_data)):
+            self.analysis_menu.add_command(label=label, command=action)
+        advanced.configure(menu=self.analysis_menu)
         self.identify_button = ttk.Button(toolbar, text="下一步：模型辨识", command=self.send_to_identification,
                                          state="normal" if on_identify is not None else "disabled")
         self.identify_button.pack(side="right", padx=(8, 0))
-        ttk.Button(toolbar, text="导出曲线与参数", command=self.export_data).pack(side="right")
-        ttk.Button(toolbar, text="算法说明", command=self.show_details).pack(side="right", padx=8)
+        self.loading = LoadingProgress(toolbar)
         ttk.Label(toolbar, textvariable=self.name, foreground=colors["muted"], font=(font, 9)).pack(side="left", padx=8)
         self.import_panel = ttk.Frame(self, style="Panel.TFrame", padding=14)
         self.import_error = tk.StringVar(value="")
@@ -105,13 +112,10 @@ class SignalLab(ttk.Frame):
         panel = scroll.inner
         heading = ttk.Frame(panel, style="Card.TFrame")
         heading.pack(fill="x", pady=(10, 10))
-        ttk.Label(heading, text="01", background=colors["nav"], foreground=colors["accent"],
-                  font=("Consolas", 10, "bold"), padding=(5, 2)).pack(side="left", padx=(0, 8))
         ttk.Label(heading, text="选择处理算法", style="Card.TLabel", font=(font, 12, "bold")).pack(side="left")
-        ttk.Label(heading, text=f"{len(ALGORITHMS):02d}", style="Muted.TLabel", font=("Consolas", 10)).pack(side="right")
         box = ttk.Combobox(panel, values=list(ALGORITHMS.values()), textvariable=self.algorithm, state="readonly")
         box.pack(fill="x")
-        box.bind("<<ComboboxSelected>>", lambda e: self.rebuild_parameters())
+        box.bind("<<ComboboxSelected>>", lambda e: self.rebuild_parameters(background=True))
         self.param_panel = ttk.Frame(panel, style="Card.TFrame")
         self.param_panel.pack(fill="x", pady=8)
         explanation_panel = tk.Frame(panel, background=colors["field"], highlightbackground=colors["line"], highlightthickness=1)
@@ -121,7 +125,8 @@ class SignalLab(ttk.Frame):
                                      wraplength=220, justify="left", padding=(10, 10))
         self.explanation.pack(fill="x", expand=True)
         ttk.Checkbutton(panel, text="拖动参数后自动计算", variable=self.auto).pack(anchor="w", pady=5)
-        ttk.Button(panel, text="应用算法", style="Accent.TButton", command=self.apply).pack(fill="x", pady=(5, 18))
+        ttk.Button(panel, text="应用算法", style="Accent.TButton",
+                   command=lambda: self.apply(background=True)).pack(fill="x", pady=(5, 18))
         ttk.Separator(panel).pack(fill="x")
         statistics_heading = ttk.Frame(panel, style="Card.TFrame")
         statistics_heading.pack(fill="x", pady=(16, 10))
@@ -211,6 +216,9 @@ class SignalLab(ttk.Frame):
             self.fourier_lab.place_forget()
 
     def fourier_page_visible(self, visible):
+        self.page_visible = visible
+        if not visible:
+            self.loading.finish()
         if self.fourier_lab is not None:
             self.fourier_lab.set_active(bool(visible and self.fourier_lab.winfo_manager()))
 
@@ -349,10 +357,8 @@ class SignalLab(ttk.Frame):
             self._scale_programmatic[param] = float(self.scales[param].get())
             self._sync_scale(param)
 
-    def rebuild_parameters(self):
-        if self.pending:
-            self.after_cancel(self.pending)
-            self.pending = None
+    def rebuild_parameters(self, background=False):
+        self._cancel_analysis()
         for child in self.param_panel.winfo_children():
             child.destroy()
         self.values, self.scales = {}, {}
@@ -434,7 +440,7 @@ class SignalLab(ttk.Frame):
             self._scale_specs[param] = (low, high, logarithmic)
             var.trace_add("write", lambda *args, name=param: self._sync_scale(name))
             self._sync_scale(param)
-        return self.apply(quiet=True)
+        return self.apply(quiet=True, background=background)
 
     def parameter_limits(self, name):
         """Numerical algorithm limits, independent of the slider editing range."""
@@ -529,13 +535,28 @@ class SignalLab(ttk.Frame):
             if math.isclose(float(value), expected, rel_tol=1e-9, abs_tol=1e-12):
                 return
         numeric = 10**float(value) if logarithmic else float(value)
+        if name == "window" and self.key() in ("median", "savgol"):
+            high = int(self._scale_specs[name][1])
+            numeric = min(int(numeric) | 1, high)
         var.set(f"{numeric:.5g}")
         self.schedule()
 
     def schedule(self):
+        self._cancel_analysis()
+        if self.auto.get():
+            self.pending = self.after(240, self._run_auto_analysis)
+
+    def _run_auto_analysis(self):
+        self.pending = None
+        if self.auto.get():
+            self.apply(quiet=True, background=True)
+
+    def _cancel_analysis(self):
+        self.calculation.invalidate()
+        self.loading.finish()
         if self.pending:
             self.after_cancel(self.pending)
-        self.pending = self.after(450, lambda: self.apply(quiet=True)) if self.auto.get() else None
+            self.pending = None
 
     def current_params(self):
         result = {}
@@ -549,22 +570,41 @@ class SignalLab(ttk.Frame):
             result[name] = value
         return result
 
-    def apply(self, quiet=False):
-        if self.pending:
-            self.after_cancel(self.pending)
-            self.pending = None
+    def apply(self, quiet=False, background=False):
+        self._cancel_analysis()
         if not self.dataset:
             return False
         try:
             params = self.current_params()
             data = self.dataset
-            result = process_signal(data["t"], data["signal"], self.key(), params, data["truth"])
-        except (ValueError, OverflowError) as exc:
-            self.feedback.set("参数未应用：" + str(exc))
-            self.status.set("数据处理未完成：" + str(exc))
-            if not quiet:
-                messagebox.showerror("请检查数据或参数", str(exc), parent=self)
-            return False
+            args = data["t"], data["signal"], self.key(), params, data["truth"]
+            if background:
+                self.feedback.set("正在分析当前记录…")
+                if self.page_visible:
+                    self.loading.begin()
+                self.calculation.submit(process_signal, *args, context=(params, quiet))
+                return True
+            result = process_signal(*args)
+        except (ValueError, OverflowError) as error:
+            return self._analysis_error(error, quiet)
+        return self._show_analysis(result, params)
+
+    def _analysis_finished(self, context, result, error):
+        self.loading.finish()
+        params, quiet = context
+        if error is not None:
+            self._analysis_error(error, quiet)
+        else:
+            self._show_analysis(result, params)
+
+    def _analysis_error(self, error, quiet):
+        self.feedback.set("参数未应用：" + str(error))
+        self.status.set("数据处理未完成：" + str(error))
+        if not quiet:
+            messagebox.showerror("请检查数据或参数", str(error), parent=self)
+        return False
+
+    def _show_analysis(self, result, params):
         self.result, self.applied_params = result, params
         self._parameter_cache[self.key()] = dict(params)
         data, color = self.dataset, self.colors
@@ -671,7 +711,7 @@ class SignalLab(ttk.Frame):
         row = ttk.Frame(mapping, style="Panel.TFrame")
         row.grid(row=1, column=2, sticky="ew", padx=(0, 12), pady=4)
         ttk.Label(row, text="无时间列时的采样率 / Hz", style="Card.TLabel").pack(anchor="w", pady=(0, 3))
-        ttk.Entry(row, textvariable=fs, width=12, justify="right").pack(fill="x")
+        NumericInput(row, fs, SliderRange(.001, 1000000, bend=10), width=12).pack(fill="x")
         ms = tk.BooleanVar(value="ms" in time.get().lower())
         actions = ttk.Frame(panel, style="Panel.TFrame")
         actions.pack(fill="x", pady=(10, 0))
@@ -841,6 +881,5 @@ class SignalLab(ttk.Frame):
     def shutdown(self):
         if self.fourier_lab is not None:
             self.fourier_lab.shutdown()
-        if self.pending:
-            self.after_cancel(self.pending)
-            self.pending = None
+        self._cancel_analysis()
+        self.calculation.close()

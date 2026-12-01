@@ -8,6 +8,8 @@ import time
 import tkinter as tk
 from tkinter import filedialog, ttk
 
+from controllab.ui.parameter_slider import NumericInput, ParameterSlider, SliderRange
+
 import numpy as np
 
 from controllab.core.fourier_lab import (Component, alias_frequency, decompose, path_reconstruct,
@@ -123,15 +125,15 @@ class FourierLab(ttk.Frame):
     def _note(self, parent, text):
         ttk.Label(parent, text=text, wraplength=245, justify="left", foreground=self.colors["muted"]).pack(fill="x", pady=8)
 
-    def _entry(self, parent, label, default):
+    def _number(self, parent, label, default, limits):
         row = ttk.Frame(parent)
         row.pack(fill="x", pady=3)
         ttk.Label(row, text=label).pack(side="left")
         var = tk.StringVar(value=default)
-        ttk.Entry(row, textvariable=var, width=10).pack(side="right")
+        NumericInput(row, var, limits, width=10).pack(side="right")
         return var
 
-    def _adjustable(self, parent, label, default, increment):
+    def _adjustable(self, parent, label, default, increment, limits):
         ttk.Label(parent, text=label).pack(anchor="w", pady=(6, 2))
         row = ttk.Frame(parent)
         row.pack(fill="x")
@@ -148,6 +150,7 @@ class FourierLab(ttk.Frame):
         ttk.Button(row, text="−", width=3, command=lambda: move(-1)).pack(side="left")
         ttk.Entry(row, textvariable=var, width=10).pack(side="left", fill="x", expand=True, padx=3)
         ttk.Button(row, text="+", width=3, command=lambda: move(1)).pack(side="left")
+        ParameterSlider(parent, var, limits).pack(fill="x", pady=(2, 0))
         step_row = ttk.Frame(parent)
         step_row.pack(fill="x", pady=(2, 0))
         ttk.Label(step_row, text="每次增减").pack(side="left")
@@ -172,15 +175,15 @@ class FourierLab(ttk.Frame):
         self.component_list.configure(yscrollcommand=component_scroll.set)
         self.component_list.pack(side="left", fill="x", expand=True)
         self.component_list.bind("<<TreeviewSelect>>", self.select_component)
-        self.freq = self._adjustable(left, "频率 / Hz", "1", "0.1")
-        self.amp = self._adjustable(left, "幅值 A", "1", "0.1")
-        self.angle = self._adjustable(left, "相位 / °", "-90", "5")
+        self.freq = self._adjustable(left, "频率 / Hz", "1", "0.1", SliderRange(0, 1000, bend=.1))
+        self.amp = self._adjustable(left, "幅值 A", "1", "0.1", SliderRange(-1000, 1000, bend=.1))
+        self.angle = self._adjustable(left, "相位 / °", "-90", "5", SliderRange(-360, 360, 1))
         buttons = ttk.Frame(left)
         buttons.pack(fill="x", pady=8)
         for text, action in (("新增", "add"), ("修改", "edit"), ("删除", "remove")):
             ttk.Button(buttons, text=text, width=6, command=lambda a=action: self.edit_component(a)).pack(side="left", padx=2)
-        self.fs = self._entry(left, "采样率 / Hz", "100")
-        self.duration = self._entry(left, "时长 / s", "2")
+        self.fs = self._number(left, "采样率 / Hz", "100", SliderRange(2, 5000, 1, bend=25))
+        self.duration = self._number(left, "时长 / s", "2", SliderRange(.1, 120, bend=.5))
         ttk.Button(left, text="更新叠加结果", command=self.calculate_synthesis, style="Accent.TButton").pack(fill="x", pady=6)
         ttk.Button(left, text="送入数据处理", command=self.send_synthetic).pack(fill="x", pady=3)
         ttk.Button(left, text="分解这个信号 →", command=lambda: self.load_analysis("synthetic", select=True)).pack(fill="x", pady=3)
@@ -215,7 +218,7 @@ class FourierLab(ttk.Frame):
         ttk.Button(left, text="载入轮廓", command=self.apply_shape).pack(fill="x", pady=5)
         ttk.Button(left, text="手绘轮廓", command=self.enable_drawing).pack(fill="x", pady=5)
         self._note(left, "点击手绘后，在右侧按住左键画一笔；松开后自动连接首尾。建议画闭合线条。")
-        self.circle_count = self._entry(left, "旋转圆数 / 0～64", "16")
+        self.circle_count = self._number(left, "旋转圆数 / 0～64", "16", SliderRange(0, 64, 1))
         ttk.Button(left, text="更新旋转圆", command=self.update_path, style="Accent.TButton").pack(fill="x", pady=7)
         shortcuts = ttk.Frame(left)
         shortcuts.pack(fill="x", pady=3)
@@ -249,9 +252,9 @@ class FourierLab(ttk.Frame):
         controls = ttk.Frame(left)
         controls.pack(fill="x")
         self.band_controls, self.count_controls = ttk.Frame(controls), ttk.Frame(controls)
-        self.band_low = self._entry(self.band_controls, "频段下限 / Hz", "0")
-        self.band_high = self._entry(self.band_controls, "频段上限 / Hz", "25")
-        self.keep = self._entry(self.count_controls, "保留非直流频率数", "3")
+        self.band_low = self._number(self.band_controls, "频段下限 / Hz", "0", SliderRange(0, 10000, bend=1))
+        self.band_high = self._number(self.band_controls, "频段上限 / Hz", "25", SliderRange(0, 10000, bend=1))
+        self.keep = self._number(self.count_controls, "保留非直流频率数", "3", SliderRange(0, 75000, 1, bend=10))
         self.analysis_method.trace_add("write", lambda *_: self._analysis_mode_changed())
         self._analysis_mode_changed()
         self.remove_mean = tk.BooleanVar(value=False)

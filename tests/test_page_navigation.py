@@ -62,8 +62,10 @@ class PageNavigationTests(unittest.TestCase):
     def assert_cached_pages(self, key):
         app = self.app
         self.assertEqual(app.current_page, key)
-        self.assertEqual(set(app.host.grid_slaves()), set(app.pages.values()))
-        self.assertTrue(all(page.winfo_manager() == "grid" for page in app.pages.values()))
+        self.assertEqual(app.host.pages, app.pages)
+        self.assertTrue(all(page.winfo_exists() for page in app.pages.values()))
+        if app.host._size is not None:
+            self.assertEqual(app.pages[key].winfo_manager(), "place")
 
     def test_initial_debug_and_each_transition_retain_all_cached_pages(self):
         self.assertEqual(self.initial_page, "debug")
@@ -112,7 +114,7 @@ class PageNavigationTests(unittest.TestCase):
         with ExitStack() as stack:
             calls = []
             for page in app.pages.values():
-                for name in ("grid", "grid_remove", "tkraise"):
+                for name in ("place", "place_forget", "tkraise"):
                     calls.append(stack.enter_context(patch.object(page, name, wraps=getattr(page, name))))
             for widget in (*app.nav_buttons.values(), app.page_title,
                            app.page_subtitle, app.page_kicker):
@@ -140,12 +142,12 @@ class PageNavigationTests(unittest.TestCase):
                 stack.enter_context(record(widget, "configure", label))
             for key, button in app.nav_buttons.items():
                 stack.enter_context(record(button, "configure", "nav_" + key))
-            stack.enter_context(record(app.pages["signal"], "grid", "map_signal"))
+            stack.enter_context(record(app.pages["signal"], "place", "map_signal"))
             stack.enter_context(record(app.pages["signal"], "tkraise", "raise_signal"))
-            stack.enter_context(record(app.pages["debug"], "grid_remove", "unmap_debug"))
+            stack.enter_context(record(app.pages["debug"], "place_forget", "unmap_debug"))
             app.show_page("signal")
         self.assertEqual(actions, ["title", "subtitle", "kicker", "nav_debug", "nav_signal",
-                                   "raise_signal"])
+                                   "unmap_debug", "raise_signal"])
         self.assert_cached_pages("signal")
 
 

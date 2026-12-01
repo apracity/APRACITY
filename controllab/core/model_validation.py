@@ -4,7 +4,7 @@ from __future__ import annotations
 import math
 import numpy as np
 
-from controllab.core.model_identification import simulate_fitted
+from controllab.core.model_identification import PHYSICAL_REPLAY_METHODS, simulate_fitted
 
 
 def _correlations(residual, inputs, lags):
@@ -60,7 +60,7 @@ def validate_independent(result, t, u, y, *, initial_y=None, initial_rate=0.,
         raise ValueError("复验初始输出与变化率须为有限数值。")
     # Physical models have explicit state semantics; discrete ARX retains its
     # identified recurrence and therefore requires the original sample period.
-    if result.stats.get("method") == "auto":
+    if result.stats.get("method") in PHYSICAL_REPLAY_METHODS:
         from controllab.core.model_selection import replay_model
         predicted = np.asarray(replay_model(times, inputs, result, initial_y=start, initial_rate=rate))
     else:
