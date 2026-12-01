@@ -1,39 +1,46 @@
 # ControlLab · 经典控制实验室
 
-ControlLab 是面向控制理论学习和电机调试的 Windows 桌面实验室。可以用内置示例练习阶跃辨识和控制器设计，也可以接入串口设备或导入 CSV，把自己的波形从采集、辨识一路带到闭环调试和实测复盘。
+**从一段开环阶跃，到可以复验的闭环模型。**
+
+ControlLab 是面向控制实验和电机调试的 Windows 桌面应用。用串口或 CSV 取得实际输入和输出，从响应中辨识对象，把模型带进控制仿真，再用新记录检查预测。内置示例可在没有设备时走完这条流程。
+
+**[下载安装](#下载安装)** · [跑一次阶跃实验](#跑一次阶跃实验) · [用户指南](docs/用户指南.md) · [版本记录](docs/CHANGELOG.md)
+
+![ControlLab 二阶阶跃辨识界面，上图标出响应首峰并叠加模型回放，下图显示开环输入](docs/screenshots/readme-identification.png)
+
+*二阶开环阶跃示例。用同一段输入回放辨识出的模型，观察模型在首峰和衰减段的误差。截图使用程序内置模拟数据。*
 
 ## 下载安装
 
 **Windows 10／11 64 位 · v0.2.0 · 约 38 MB**
 
-登录 Gitee 后[下载 Windows 安装包](https://gitee.com/apracity/control-theroy/raw/downloads/ControlLab-0.2.0-Setup.exe)，运行 `ControlLab-0.2.0-Setup.exe`，然后从开始菜单打开「经典控制实验室」。Python 和运行依赖随包安装，可离线使用。[SHA-256 校验文件](https://gitee.com/apracity/control-theroy/raw/downloads/ControlLab-0.2.0-Setup.exe.sha256)
+[下载 Windows 安装包](https://github.com/apracity/APRACITY/releases/download/v0.2.0/ControlLab-0.2.0-Setup.exe) · [Gitee 下载（需登录）](https://gitee.com/apracity/control-theroy/raw/downloads/ControlLab-0.2.0-Setup.exe) · [SHA-256](https://gitee.com/apracity/control-theroy/raw/downloads/ControlLab-0.2.0-Setup.exe.sha256)
 
-也可通过 Git 取得同一安装包。下载后运行 `ControlLab-downloads/ControlLab-0.2.0-Setup.exe`。
+双击 `ControlLab-0.2.0-Setup.exe`，安装后从开始菜单打开「经典控制实验室」。运行环境随包安装，软件可离线使用。
 
-```bash
-git clone --depth 1 --single-branch --branch downloads https://gitee.com/apracity/control-theroy.git ControlLab-downloads
-```
+## 跑一次阶跃实验
 
-## 第一次打开
+1. 打开 **建模辨识 → 阶跃示例 → 二阶阶跃：超调与首峰**。响应图会标出首峰，并叠加按同一输入算出的模型曲线。
+2. 核对示例结果。增益约为 **1.4**，阻尼比约为 **0.30**，自然频率约为 **5 rad/s**。切到一阶示例，可对照 63.2% 交点如何给出时间常数。
+3. 点击 **应用到控制调试**。改动一个 PID 参数，看输出、控制量和调节时间怎样变化。用 **设为对照** 保存一条基准响应再比较。
 
-1. **先看一次阶跃。** 打开「建模辨识 → 阶跃示例」，选一阶或二阶。观察 63.2% 交点、首峰和同输入回放曲线。
-2. **再调控制器。** 把通过回放检查的模型应用到「控制调试」，用滑块改变参数，对比跟踪、控制量和频域结果。
-3. **换成自己的数据。** 在「采集验证」连接串口或导入 CSV，核对时间、实际输入 `u` 和测量输出 `y`。辨识后再用一份新记录做独立复验。
+![应用二阶辨识模型后的控制仿真，左侧为 PID 参数滑块，右侧为闭环指标、跟踪曲线和控制量](docs/screenshots/readme-control.png)
 
-按 **F1** 查看当前页面的操作入口。实验文件可以保存参数和数据，方便日后重开。
+## 用自己的数据做实验
 
-## 实验内容
+- **采集和检查。** 连接 USB／蓝牙串口或导入 CSV，在时域与频谱中核对实际输入、测量输出和采样间隔。可对照滤波前后的信号，也可分解频率成分。
+- **辨识和复验。** 用开环阶跃估计增益、阻尼或时延，也可用实测 Bode 查幅相响应。选定模型后，用另一份记录做固定参数回放，观察残差。
+- **调试和复盘。** 在仿真里比较 PID、串级、LQR 或 MPC，再把记录带进实测复盘。实验可保存参数和数据，也可导出曲线、CSV、HTML 报告和 PID 控制器 C 代码。
 
-| 模块 | 可以做的实验 |
-| --- | --- |
-| 数据采集与信号处理 | USB／蓝牙串口、CSV、六轴校准、实时波形、傅里叶分解、滤波对照及频谱分析 |
-| 电机建模与系统辨识 | 直流电机状态模型、一阶／二阶开环阶跃、时延、实测 Bode、一阶 ARX 与独立回放 |
-| 控制器设计与仿真 | PID、串级 PI、极点配置、LQR、MPC、龙伯格与 Kalman 状态估计、轨迹和前馈 |
-| 实测复盘与导出 | 对照实测与仿真，导出 CSV、SVG、C 控制器代码和 HTML 实验报告 |
+## 现代控制实验
 
-[用户指南](docs/用户指南.md) · [串口采集协议](docs/protocol.md) · [参数下发协议](docs/parameter_protocol.md) · [版本更新记录](docs/CHANGELOG.md)
+在侧栏打开 **现代控制实验**。学习路径从状态方程、可控性和可观性开始，再进入极点配置、LQR、状态估计、轨迹前馈和非线性模型。每个实验都可以用滑块改参数，用时间轴检查同一时刻的状态与输出。
 
-## 从源码启动
+![Kalman 状态估计实验，四张图对照带噪位置测量、速度估计、估计误差和已知输入](docs/screenshots/readme-state-estimation.png)
+
+*同一条模拟记录上比较龙伯格观测器和 Kalman 估计。图中同时显示速度估计和估计误差。*
+
+## 从源码运行
 
 在 Windows 上使用带 Tkinter 的 Python 3.10 或更新版本。
 
@@ -42,38 +49,4 @@ python -m pip install -r requirements.txt
 python app.py
 ```
 
-## 开发
-
-```text
-controllab/       程序代码：core 算法、ui 界面、io 数据与报告
-tests/           回归测试
-tools/           自检、性能测量和验证脚本
-docs/            协议、交付记录、更新记录和截图
-packaging/       Windows 构建配置
-resources/       C 发送端模板
-assets/          图标
-examples/        示例数据
-```
-
-运行测试：
-
-```bat
-python -m pip install "pillow>=10" "pywin32>=305"
-python -m tools.run_full_tests
-```
-
-报告保存在 `verification/all_tests.json`，包含逐项结果、跳过原因和对应的源码散列。窗口截图只截本应用；无法截图时明确记录跳过。运行数据、测试产物和构建目录不提交到仓库。
-
-构建使用独立环境，避免已有包影响打包：
-
-```powershell
-python -m venv .venv
-.\.venv\Scripts\python.exe -m pip install -r requirements-build.txt
-powershell -ExecutionPolicy Bypass -File .\packaging\build_windows.ps1 -Python .\.venv\Scripts\python.exe
-```
-
-构建时使用 64 位 Python 和带简体中文语言文件的 [Inno Setup 7](https://jrsoftware.org/inno-setup/downloads)。便携程序位于 `dist/windows/0.2.0/ControlLab/`，安装包位于 `dist/installer/ControlLab-0.2.0-Setup.exe`。构建脚本会输出安装包的 SHA-256。
-
-如果 ISCC 未安装到默认位置，可向脚本传入 `-InnoSetupCompiler <ISCC.exe 路径>`。只构建便携程序时传入 `-SkipInstaller`。版本号在 `packaging/ControlLab.iss` 中维护。
-
-交付情况见 [交付说明](docs/交付说明.md)，修改记录见 [更新记录](docs/CHANGELOG.md)，参与开发见 [贡献说明](docs/CONTRIBUTING.md)。源码使用 [MIT License](LICENSE)。
+[用户指南](docs/用户指南.md) · [串口采集协议](docs/protocol.md) · [参数下发协议](docs/parameter_protocol.md) · [构建与贡献](docs/CONTRIBUTING.md) · [MIT 许可证](LICENSE)

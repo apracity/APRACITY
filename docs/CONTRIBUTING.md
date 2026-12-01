@@ -36,3 +36,32 @@ python -m tools.run_full_tests
 ## 报告问题
 
 请附：复现步骤、Python/依赖版本、`verification/all_tests.json` 或相关测试输出、必要的最小 CSV（删除设备与个人信息）。
+
+## 项目结构
+
+```text
+controllab/       程序代码：core 算法、ui 界面、io 数据与报告
+tests/           回归测试
+tools/           自检、性能测量和验证脚本
+docs/            协议、交付记录、更新记录和截图
+packaging/       Windows 构建配置
+resources/       C 发送端模板
+assets/          图标
+examples/        示例数据
+```
+
+## 构建 Windows 安装包
+
+在仓库根目录运行以下命令。
+
+```powershell
+python -m venv .venv
+.\.venv\Scripts\python.exe -m pip install -r requirements-build.txt
+powershell -ExecutionPolicy Bypass -File .\packaging\build_windows.ps1 -Python .\.venv\Scripts\python.exe
+```
+
+构建时使用 64 位 Python 和带简体中文语言文件的 [Inno Setup 7](https://jrsoftware.org/inno-setup/downloads)。便携程序位于 `dist/windows/0.2.0/ControlLab/`，安装包位于 `dist/installer/ControlLab-0.2.0-Setup.exe`。构建脚本会输出安装包的 SHA-256。
+
+如果 ISCC 未安装到默认位置，可向脚本传入 `-InnoSetupCompiler <ISCC.exe 路径>`。只构建便携程序时传入 `-SkipInstaller`。版本号在 `packaging/ControlLab.iss` 中维护。
+
+回归测试报告 verification/all_tests.json 记录逐项结果、跳过原因和源码散列。发布及验收情况见 [交付说明](交付说明.md)。
