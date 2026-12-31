@@ -8,6 +8,7 @@ PALETTE = {
     "line": "#b9bfb0", "accent": "#e8ed38", "accent_hover": "#f5f873", "field": "#eef0e6",
     "nav": "#20251f", "nav_hover": "#353c31", "nav_muted": "#b8c0ae", "focus": "#5b654b",
     "blue": "#335f74", "orange": "#9d632c", "green": "#3f7657", "purple": "#775274",
+    "compare": "#007a89", "third": "#b04436",
     "raw": "#818b79", "grid": "#dde1d5", "grid_minor": "#eceee5", "disabled": "#858d7d",
 }
 

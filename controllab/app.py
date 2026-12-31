@@ -33,6 +33,8 @@ from controllab.ui.control_design_ui import ControlDesignPanel
 from controllab.ui.deployment_ui import DeploymentPanel
 from controllab.io.experiment_report import build_report, report_filename, write_report
 from controllab.paths import data_dir, resource_path
+from controllab.application.workspace import Workspace, UNITS, model_signature, incompatibilities, performance
+from controllab.ui.workspace_ui import WorkspaceActions
 
 ROOT = Path(__file__).resolve().parents[1]
 COLORS = PALETTE
@@ -46,11 +48,6 @@ PAGE_GUIDE = {"signal": ("数据处理", "对照原始与处理后波形，检�
     "review": ("实测复盘", "导入实际调控数据，对比仿真，再计算微调建议并进入下一轮验证。", "05 / RESPONSE REVIEW"),
     "help": ("使用说明", "选择要做的事，直接点操作卡片；状态会跟随当前实验更新。", "06 / INTERACTIVE GUIDANCE")}
 
-
-def model_signature(config):
-    shape = {"first": (config.tau,), "second": (config.wn, config.zeta),
-             "position": (config.tau,), "double": ()}[config.model]
-    return (config.model, config.gain, *shape, config.delay, config.dt)
 
 class ScrollPanel(ttk.Frame):
     def __init__(self, parent):
@@ -104,6 +101,8 @@ class App(tk.Tk):
         self._raw_import_health_record = None
         self.status = tk.StringVar(value="准备就绪")
         self.auto = tk.BooleanVar(value=True)
+        self.workspace = Workspace()
+        self.projects = WorkspaceActions(self, data_dir())
         self.styles()
         self.build_shell()
         self.build_simulation()
@@ -191,8 +190,8 @@ class App(tk.Tk):
         file_button = ttk.Menubutton(header_tools, text="实验文件")
         file_button.pack(side="right", padx=(8, 0))
         self.project_menu = tk.Menu(file_button, tearoff=False)
-        self.project_menu.add_command(label="打开实验", command=self.open_experiment)
-        self.project_menu.add_command(label="保存实验", command=self.save_experiment)
+        self.project_menu.configure(postcommand=lambda: self.projects.populate(self.project_menu))
+        self.projects.populate(self.project_menu)
         file_button.configure(menu=self.project_menu)
         ttk.Button(header_tools, text="使用说明 F1", command=self.show_usage).pack(side="right")
         reset_button = ttk.Menubutton(sidebar, text="恢复默认")
@@ -508,6 +507,8 @@ class App(tk.Tk):
         for name in PRESETS:
             presets.add_command(label=name, command=lambda selected=name: self.apply_preset(selected))
         preset_button.configure(menu=presets)
+        ttk.Button(bar, text="保存方案", command=self.projects.save_run).pack(side="left", padx=4)
+        ttk.Button(bar, text="历史对比", command=self.projects.open).pack(side="left")
         toolbox = ttk.Menubutton(bar, text="实验工具")
         toolbox.pack(side="right")
         self.tools_menu = tk.Menu(toolbox, tearoff=False)
@@ -905,7 +906,7 @@ class App(tk.Tk):
                     "position": "G(s) = K / [s(τs + 1)]", "double": "G(s) = K / s²"}
         self.formula.configure(text=formulas[config.model])
         self.draw_simulation()
-        m = metrics(trace, config.limit)
+        m = performance(config, trace)
         if config.signal == "step" and abs(config.target) > 1e-9:
             pairs = [("超调量", m["overshoot"], "%"), ("上升时间 10–90%", m["rise"], "s"),
                      ("调节时间 ±2%", m["settling"], "s"), ("末段平均误差", m["tail_error"], "")]
@@ -920,10 +921,11 @@ class App(tk.Tk):
                                     + (trace.controller_info if trace.controller_info else "阶跃指标基于整个观测窗口；“—”表示不适用或窗口内未达到。扰动会影响调节时间。")
                                     + ("  额外时延未在设计中补偿。" if config.controller != "pid" and config.delay else "")
                                     + ("\n" + self.model_context if self.model_context else ""))
-        self.status.set(f"计算完成  /  {MODELS[config.model]}  /  {CONTROLLERS[config.controller]}  /  Ts = {config.dt:g} s")
+        self.status.set(self.comparison_warning or f"计算完成  /  {MODELS[config.model]}  /  {CONTROLLERS[config.controller]}  /  Ts = {config.dt:g} s")
         return True
 
     def draw_simulation(self):
+        self.comparison_warning = ""
         tr = self.trace
         series = [("目标 r", COLORS["orange"], tr.t, tr.r, True), ("输出 y", COLORS["blue"], tr.t, tr.y, False)]
         if self.last_config.noise or self.last_config.measurement_tf or self.last_config.measurement_quantum:
@@ -933,8 +935,26 @@ class App(tk.Tk):
         controls = [("控制量 u", COLORS["green"], tr.t, tr.u, False)]
         if self.baseline:
             base, label = self.baseline
-            series.append(("对照 y", COLORS["purple"], base.t, base.y, True))
-            controls.append(("对照 u", COLORS["purple"], base.t, base.u, True))
+            saved = getattr(base, "comparison_config", None)
+            # Old files only carry the sampled reference. Never claim full comparability.
+            if (base.t == tr.t and base.r == tr.r and
+                    (saved is None or not incompatibilities(self.last_config, saved, UNITS))):
+                suffix = "" if saved else "·未核工况"
+                series.append(("对照 y"+suffix, COLORS["purple"], base.t, base.y, True))
+                controls.append(("对照 u"+suffix, COLORS["purple"], base.t, base.u, True))
+            else:
+                self.comparison_warning = "基准工况不同，已暂停叠加"
+        if self.workspace.selected:
+            try:
+                self.workspace.compare(self.last_config, self.workspace.selected)
+            except ValueError as exc:
+                self.comparison_warning = str(exc)
+            else:
+                for key, color in zip(self.workspace.selected, ("purple", "compare", "third")):
+                    item = self.workspace.by_id(key)
+                    saved = item["trace"]
+                    series.append((item["name"][:12], COLORS[color], saved["t"], saved["y"], True))
+                    controls.append((item["name"][:12], COLORS[color], saved["t"], saved["u"], True))
         self.response_plot.set_data(series)
         self.control_plot.set_data(controls)
 
@@ -950,11 +970,14 @@ class App(tk.Tk):
         if self.ensure_trace():
             c = self.last_config
             label = (f"Kp={c.kp:g} Ki={c.ki:g} Kd={c.kd:g}" if c.controller == "pid" else f"{c.controller.upper()} Qy={c.qy:g} R={c.effort:g}") + f" Ts={c.dt:g}"
+            self.workspace.selected.clear()
             self.baseline = copy.deepcopy(self.trace), label
+            self.baseline[0].comparison_config = copy.deepcopy(c)
             self.draw_simulation()
             self.status.set("已固定对照：" + label)
 
     def clear_baseline(self):
+        self.workspace.selected.clear()
         self.baseline = None
         if self.trace:
             self.draw_simulation()
@@ -1035,7 +1058,7 @@ class App(tk.Tk):
             return False
         def action():
             report = build_report(
-                config=config, trace=self.trace, metrics=metrics(self.trace, config.limit),
+                config=config, trace=self.trace, metrics=performance(config, self.trace),
                 frequency=frequency,
                 health=(health or {}).get("health"),
                 diagnosis=(health or {}).get("diagnosis"),
@@ -1156,7 +1179,11 @@ class App(tk.Tk):
     def project_payload(self):
         lab = self.signal_lab
         baseline = None if self.baseline is None else {"trace": asdict(self.baseline[0]), "label": self.baseline[1]}
-        identification = {"model_context": self.model_context, "model_offset": self._model_offset}
+        if baseline and hasattr(self.baseline[0], "comparison_config"):
+            baseline["config"] = asdict(self.baseline[0].comparison_config)
+        valid = self._identified_signature in (None, model_signature(self.get_config()))
+        identification = {"model_context": self.model_context if valid else "",
+                          "model_offset": self._model_offset if valid else 0.0}
         if self.identification.result is not None:
             identification["result"] = {key: value for key, value in asdict(self.identification.result).items()
                                         if key not in ("fit_y", "one_step_y")}
@@ -1166,12 +1193,14 @@ class App(tk.Tk):
         return {"version": 1, "config": asdict(self.get_config()), "dataset": dataset,
                 "signal_algorithm": lab.key(), "signal_params": lab.current_params(),
                 "signal_params_cache": lab._parameter_cache, "identification": identification, "baseline": baseline,
-                "review": self.review_panel.state_payload()}
+                "review": self.review_panel.state_payload(),
+                **({"workspace": asdict(self.workspace)} if self.workspace.records else {})}
 
     def save_experiment(self):
-        path = filedialog.asksaveasfilename(parent=self, defaultextension=".clab.json", initialfile="experiment.clab.json", filetypes=[("完整实验", "*.clab.json"), ("JSON", "*.json")])
+        path = filedialog.asksaveasfilename(parent=self, defaultextension=".clab.json", initialfile="experiment-copy.clab.json", filetypes=[("完整实验", "*.clab.json"), ("JSON", "*.json")])
         if path and self.guarded(lambda: save_project(path, self.project_payload())):
-            self.status.set("完整实验已保存：数据、算法系数、控制参数和对照曲线。")
+            self.status.set("已保存实验、数据与方案历史。")
+            self.projects.remember(path)
 
     def restore_experiment(self, payload):
         payload = validate_project(payload)
@@ -1186,6 +1215,7 @@ class App(tk.Tk):
             # Verify the actual numerical path before changing any visible state.
             process_signal(data["t"], data["signal"], payload["signal_algorithm"], payload["signal_params"], data.get("truth"))
         self.cancel_simulation()
+        self.workspace = Workspace(**payload.get("workspace", {}))
         self._reset_undo = None
         self.reset_menu.entryconfigure("撤销上次恢复", state="disabled")
         self.trace = None
@@ -1218,6 +1248,8 @@ class App(tk.Tk):
         self.set_config(Config.from_dict(payload["config"]))
         baseline = payload["baseline"]
         self.baseline = None if baseline is None else (Trace(**baseline["trace"]), baseline["label"])
+        if baseline and "config" in baseline:
+            self.baseline[0].comparison_config = Config.from_dict(baseline["config"])
         self.model_context = context
         self._model_offset = float(model_offset)
         self._identified_signature = (model_signature(self.get_config())
@@ -1227,8 +1259,8 @@ class App(tk.Tk):
 
     def open_experiment(self):
         path = filedialog.askopenfilename(parent=self, filetypes=[("完整实验", "*.clab.json *.json")])
-        if path and self.guarded(lambda: self.restore_experiment(load_project(path))):
-            self.status.set("实验已恢复；辨识模型可在第 3 步重新验证，实测复盘设置也已恢复。")
+        if path:
+            self.projects.load(path)
 
     def reset_defaults(self, scope="current"):
         if scope not in ("current", "all"):
