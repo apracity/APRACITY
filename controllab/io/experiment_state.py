@@ -8,6 +8,9 @@ import os
 import tempfile
 from dataclasses import asdict
 from pathlib import Path
+from datetime import datetime
+from uuid import UUID
+from controllab.application.workspace import Workspace, UNITS
 
 from controllab.core.control_core import Config
 from controllab.core.sample_metadata import validate_sequence, validate_transport_stats
@@ -160,7 +163,7 @@ def _json_metadata(value, name):
 def _baseline(value):
     if value is None:
         return None
-    _mapping(value, "baseline", ("trace", "label"))
+    _mapping(value, "baseline", ("trace", "label", "config"))
     if "trace" not in value:
         raise ValueError("对照曲线缺少 trace。")
     trace = _mapping(value["trace"], "baseline.trace", ("t", "r", "y", "u", "measured", "raw_measured", "rate", "label", "controller_info"))
@@ -176,12 +179,86 @@ def _baseline(value):
     result["rate"] = _samples(trace.get("rate", [0]*len(times)), "对照变化率", len(times))
     result["label"] = _text(trace.get("label", "对照曲线"), "对照内部标签")
     result["controller_info"] = _text(trace.get("controller_info", ""), "对照控制器说明", 10000)
-    return {"trace": result, "label": _text(value.get("label", "对照曲线"), "对照标签")}
+    normalized = {"trace": result, "label": _text(value.get("label", "对照曲线"), "对照标签")}
+    if "config" in value:
+        config = Config.from_dict(value["config"])
+        _check_grid(config, result)
+        normalized["config"] = asdict(config)
+    return normalized
+
+
+def _check_grid(config, trace):
+    count = math.floor(config.duration/config.dt + 1e-9) + 1
+    if len(trace["t"]) != count or any(not math.isclose(t, i*config.dt, rel_tol=1e-12)
+                                       for i, t in enumerate(trace["t"])):
+        raise ValueError("历史结果的时间轴与采样配置不匹配。")
+    for t, actual in zip(trace["t"], trace["r"]):
+        expected = config.target
+        if config.signal == "square" and (t*config.frequency) % 1 >= .5:
+            expected *= -1
+        elif config.signal == "sine":
+            expected *= math.sin(2*math.pi*config.frequency*t)
+        if not math.isclose(actual, expected, rel_tol=1e-12, abs_tol=1e-12):
+            raise ValueError("历史参考输入与工况不匹配。")
+
+
+def _workspace(value):
+    _mapping(value, "工作空间", ("records", "selected"))
+    rows = value.get("records", [])
+    if not isinstance(rows, list) or len(rows) > 64:
+        raise ValueError("工作空间最多包含 64 项记录。")
+    result = Workspace()
+    seen = set()
+    for item in rows:
+        _mapping(item, "历史记录")
+        common = {"id", "name", "version", "created", "kind", "source", "units"}
+        is_run = item.get("kind") == "run"
+        extra = {"config", "trace", "offset"} if is_run else {"dataset", "params", "algorithm", "processed"}
+        if set(item) != common | extra or item["kind"] not in ("run", "data"):
+            raise ValueError("工作空间类型或字段无效。")
+        if type(item["version"]) is not int or item["version"] != 1:
+            raise ValueError("工作空间记录版本无效。")
+        key = _text(item["id"], "标识", 32)
+        if UUID(key).hex != key or key in seen:
+            raise ValueError("工作空间记录标识重复或错误。")
+        seen.add(key)
+        datetime.fromisoformat(_text(item["created"], "创建时间", 64))
+        _text(item["name"], "方案名", 120)
+        _text(item["source"], "来源", 10000)
+        units = _mapping(item["units"], "单位")
+        row = {k: item[k] for k in common}
+        row["units"] = dict(units)
+        if is_run:
+            if units != UNITS:
+                raise ValueError("仿真单位不兼容。")
+            config = Config.from_dict(item["config"])
+            trace = _baseline({"trace": item["trace"]})["trace"]
+            _check_grid(config, trace)
+            row.update(config=asdict(config), trace=trace, offset=_number(item["offset"], "输出偏置"))
+        else:
+            data = _dataset(item["dataset"])
+            algorithm = _text(item["algorithm"], "算法")
+            if (not data or algorithm not in ALGORITHM_PARAMETERS or
+                    units != {"t": "s", **(data.get("channel_units") or {})}):
+                raise ValueError("数据集、单位或算法无效。")
+            row.update(dataset=data, algorithm=algorithm,
+                       params=_parameters(algorithm, item["params"], data),
+                       processed=_samples(item["processed"], "已处理数据", len(data["t"])))
+        result.records.append(row)
+    selected = value.get("selected", [])
+    if not isinstance(selected, list) or not all(isinstance(k, str) for k in selected):
+        raise ValueError("对照索引无效。")
+    if selected:
+        first = result.by_id(selected[0])
+        if first["kind"] != "run":
+            raise ValueError("数据集不能作为仿真对照。")
+        result.compare(Config.from_dict(first["config"]), selected)
+    return {"records": result.records, "selected": result.selected}
 
 
 def validate_project(payload):
     """完整校验后返回独立的普通字典；不改输入，也不修改磁盘。"""
-    allowed = ("version", "config", "dataset", "signal_algorithm", "signal_params", "signal_params_cache", "identification", "baseline", "review")
+    allowed = ("version", "config", "dataset", "signal_algorithm", "signal_params", "signal_params_cache", "identification", "baseline", "review", "workspace")
     _mapping(payload, "实验文件", allowed)
     if type(payload.get("version")) is not int or payload["version"] != VERSION:
         raise ValueError("完整实验文件需要 version=1；单独参数文件请使用“载入参数”。")
@@ -207,7 +284,8 @@ def validate_project(payload):
     return {"version": VERSION, "config": config, "dataset": data, "signal_algorithm": algorithm,
             "signal_params": parameters, "signal_params_cache": cache,
             "identification": identification,
-            "baseline": _baseline(payload.get("baseline")), "review": review}
+            "baseline": _baseline(payload.get("baseline")), "review": review,
+            **({"workspace": _workspace(payload["workspace"])} if "workspace" in payload else {})}
 
 
 def _review(value):
