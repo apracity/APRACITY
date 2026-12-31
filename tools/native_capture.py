@@ -260,6 +260,10 @@ def _child_capture(args) -> int:
 
 def _render(hwnd, expected_title):
     import ctypes
+    # Match the per-process awareness of the window under test. Otherwise
+    # GetClientRect virtualizes pixels on 125/150% desktops and crops BitBlt.
+    if getattr(ctypes.windll, "shcore", None):
+        ctypes.windll.shcore.SetProcessDpiAwareness(1)
     import win32con
     import win32gui
     import win32ui

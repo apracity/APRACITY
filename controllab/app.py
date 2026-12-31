@@ -784,6 +784,9 @@ class App(tk.Tk):
         return self.editor.get_config()
 
     def schedule(self):
+        # Edits invalidate the running generation immediately, even in manual mode.
+        if self._sim_thread is not None:
+            self.cancel_simulation()
         if self.pending:
             self.after_cancel(self.pending)
             self.pending = None
@@ -847,7 +850,11 @@ class App(tk.Tk):
             while True:
                 generation, config, trace, error, quiet = self._sim_results.get_nowait()
                 self._sim_thread = None
-                if generation == self._sim_generation:
+                try:
+                    current = generation == self._sim_generation and self.get_config() == config
+                except (ValueError, OverflowError):
+                    current = False
+                if current:
                     if error:
                         self.status.set("计算失败：" + error)
                         if not quiet:
@@ -957,7 +964,7 @@ class App(tk.Tk):
         try:
             action()
             return True
-        except (OSError, ValueError, TypeError, UnicodeError) as exc:
+        except (OSError, ValueError, TypeError, UnicodeError, OverflowError) as exc:
             messagebox.showerror("操作未完成", str(exc), parent=self)
             self.status.set("操作未完成：" + str(exc))
             return False
@@ -1179,6 +1186,10 @@ class App(tk.Tk):
             # Verify the actual numerical path before changing any visible state.
             process_signal(data["t"], data["signal"], payload["signal_algorithm"], payload["signal_params"], data.get("truth"))
         self.cancel_simulation()
+        self._reset_undo = None
+        self.reset_menu.entryconfigure("撤销上次恢复", state="disabled")
+        self.trace = None
+        self._raw_import_health_record = None
         self.capture_health.invalidate("已打开新的实验，请重新选择记录体检。")
         self.frequency_panel.invalidate("实验参数已恢复，请重新分析频域。")
         self._tuning_undo = None
@@ -1195,6 +1206,7 @@ class App(tk.Tk):
                          **{key: data.get(key) for key in ("channels", "channel_units", "active_channel", "calibration")})
             self.identification.set_data({**data, "raw_signal": data["signal"], "signal": list(lab.result.processed)})
         else:
+            lab._cancel_analysis()
             lab.dataset, lab.result = None, None
             lab.name.set("尚未导入数据")
             lab.stats_text.set("")
@@ -1347,24 +1359,6 @@ class App(tk.Tk):
         super().destroy()
 
     def close(self):
-        self._closed = True
-        self.cancel_simulation()
-        if self.pending:
-            self.after_cancel(self.pending)
-        if self._startup_id:
-            self.after_cancel(self._startup_id)
-        self.after_cancel(self._sim_poll_id)
-        self.after_cancel(self._usage_poll_id)
-        self.tuning_panel.shutdown()
-        self.review_panel.shutdown()
-        self.frequency_panel.shutdown()
-        self.design_panel.shutdown()
-        self.deployment_panel.shutdown()
-        self.capture_health.shutdown()
-        self.review_health.shutdown()
-        self.signal_lab.shutdown()
-        self.identification.shutdown()
-        self.debug_panel.shutdown()
         try:
             self.save_step_preferences()
             data = data_dir()

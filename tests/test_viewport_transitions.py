@@ -4,9 +4,9 @@ import sys
 import time
 import tkinter as tk
 import unittest
-from unittest.mock import patch
 
-from controllab.ui import page_viewport
+
+
 from controllab.ui.page_viewport import WorkspaceViewport
 
 
@@ -34,30 +34,17 @@ class WorkspaceTransitionTests(unittest.TestCase):
             time.sleep(.003)
         self.fail("Workspace transition did not settle")
 
-    def test_latest_navigation_runs_with_visible_feedback(self):
+    def test_latest_navigation_is_committed_at_idle_without_windows(self):
         visited = []
-        def go(key):
-            visited.append(key)
-            self.view.show(key)
-        paints = []
-        native_paint = page_viewport.paint_window
-
-        def record_ready(window):
-            native_paint(window)
-            paints.append(self.view.loading.visible)
-
-        start = time.monotonic()
-        with patch.object(page_viewport, "paint_window", record_ready):
-            self.view.navigate("第二页", lambda: go("second"))
-            self.view.navigate("第三页", lambda: go("third"))
-            self.assertTrue(self.view.loading.visible)
-            self.assertIn("第三页", self.view.loading.message.cget("text"))
-            self.pump(lambda: not self.view.busy)
-        self.assertGreaterEqual(time.monotonic() - start, self.view.loading.minimum_seconds)
-        self.assertEqual(paints, [True])
+        before = self.root.winfo_children()
+        for page in ("second", "third"):
+            self.view.navigate(page, lambda k=page: (visited.append(k), self.view.show(k)))
+        self.assertTrue(self.view.busy)
+        self.root.update_idletasks()
+        self.assertFalse(self.view.busy)
         self.assertEqual(visited, ["third"])
-        self.assertFalse(self.view.loading.visible)
-        self.assertEqual(set(self.view.pages), {"first", "second", "third"})
+        self.assertEqual(self.root.winfo_children(), before)
+        self.assertFalse(any(isinstance(w, tk.Toplevel) for w in before))
 
     @unittest.skipUnless(sys.platform == "win32", "Windows maximize and restore")
     def test_maximize_only_allocates_active_pane_then_recaches_on_switch(self):
@@ -68,32 +55,24 @@ class WorkspaceTransitionTests(unittest.TestCase):
         self.root.update()
         self.view.show("first")
         old_size = self.view._allocated["second"]
-        covers = []
-        def mapped(event):
-            if event.widget is self.view.loading:
-                covers.append((event.widget.winfo_width(), event.widget.winfo_height()))
-        self.view.loading.bind("<Map>", mapped, add="+")
         self.root.state("zoomed")
-        self.pump(lambda: bool(covers) and not self.view.busy)
-        self.assertEqual(covers, [(self.root.winfo_width(), self.root.winfo_height())])
+        self.pump(lambda: self.view._size != old_size and not self.view.busy)
+        self.assertFalse(any(isinstance(w, tk.Toplevel) for w in self.root.winfo_children()))
         self.assertEqual(page.winfo_manager(), "")
         self.assertEqual(self.view._allocated["second"], old_size)
         self.assertEqual(self.view._allocated["first"], self.view._size)
         self.root.state("normal")
-        self.pump(lambda: len(covers) == 2 and not self.view.busy)
+        self.pump(lambda: self.view._size == old_size and not self.view.busy)
         self.view.show("second")
         self.root.update()
         self.assertTrue(page.winfo_ismapped())
         self.assertEqual(self.view._allocated["second"], self.view._size)
         self.assertEqual(text.get(), "retained")
 
-    def test_cover_follows_manual_window_resize_including_sidebar(self):
+    def test_resize_updates_only_active_page_without_navigation_work(self):
         self.root.geometry("900x590+28+44")
-        self.pump(lambda: self.view.loading.winfo_viewable()
-                  and self.view.loading.winfo_width() == self.root.winfo_width())
-        self.assertEqual(self.view.loading.winfo_rootx(), self.root.winfo_rootx())
-        self.assertEqual(self.view.loading.winfo_rooty(), self.root.winfo_rooty())
-        self.assertEqual(self.view.loading.winfo_height(), self.root.winfo_height())
-        self.assertGreater(self.view.loading.winfo_width(), self.view.winfo_width())
-        self.pump(lambda: not self.view.busy)
+        self.pump(lambda: self.view.winfo_height() == 590)
+        self.assertFalse(self.view.busy)
         self.assertEqual(self.view.pages["first"].winfo_width(), self.view.winfo_width())
+        self.assertEqual(self.view.pages["first"].winfo_height(), 590)
+        self.assertEqual(set(self.view._allocated), {"first"})
