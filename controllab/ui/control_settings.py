@@ -82,7 +82,7 @@ class ControlSettings(ttk.Frame):
         self.scroll.pack(fill="both", expand=True)
         self.groups = {key: ttk.Frame(self.scroll.inner, style="Card.TFrame") for key in self.group_box["values"]}
         tune, plant, experiment, advanced = (self.groups[key] for key in ("调参","对象","工况","高级"))
-        self.combo(tune, "controller", "控制方法", CONTROLLERS)
+        self.combo(tune, "controller", "控制器", CONTROLLERS)
         self.field(tune, "limit", "输出限幅 ±U")
         self.pid_panel = ttk.Frame(tune, style="Card.TFrame")
         for key, label in (("kp","比例 Kp"),("ki","积分 Ki / s⁻¹"),("kd","微分 Kd / s")):
@@ -132,7 +132,7 @@ class ControlSettings(ttk.Frame):
                 entry = PrecisionEntry(toolbar, self.variables[key])
                 entry.configure(width=7)
                 entry.pack(side="left")
-                entry.bind("<KeyRelease>", lambda e: self.on_change())
+                entry.bind("<KeyRelease>", lambda e: self.on_change() if e.keysym not in ("Up","Down","Return","Tab","Left","Right") else None)
                 entry.bind("<Return>", lambda e: self.on_run())
 
     def select_group(self):
@@ -146,6 +146,13 @@ class ControlSettings(ttk.Frame):
     def toggle_steps(self):
         for key, entry in self.step_entries.items():
             label = self.step_labels[key]
+            minus, plus = self.field_adjusters[key]
+            if self.show_steps.get():
+                minus.pack(side="left", before=self.sliders[key])
+                plus.pack(side="right")
+            else:
+                minus.pack_forget()
+                plus.pack_forget()
             if self.show_steps.get():
                 entry.master.pack(fill="x", pady=(2, 0))
                 entry.pack(side="right")
@@ -157,7 +164,7 @@ class ControlSettings(ttk.Frame):
 
     def combo(self, parent, key, label, choices):
         var = self.variables[key] = tk.StringVar(self)
-        quick = self.toolbar is not None and key != "observer"
+        quick = self.toolbar is not None and key in ("model", "signal")
         if quick:
             parent = self.toolbar
         else:
@@ -178,7 +185,8 @@ class ControlSettings(ttk.Frame):
         frame.pack(fill="x", pady=3)
         caption = ttk.Frame(frame, style="Card.TFrame")
         caption.pack(fill="x", pady=(0, 3))
-        name = ttk.Label(caption, text=label, style="Card.TLabel", font=(FONT, 9))
+        title, _, unit = label.partition(" / ")
+        name = ttk.Label(caption, text=title, style="Card.TLabel", font=(FONT, 9))
         name.pack(side="left")
         self.field_labels[key] = name
         step = tk.StringVar(value=FIELD_STEPS[key])
@@ -194,9 +202,9 @@ class ControlSettings(ttk.Frame):
         var = tk.StringVar()
         self.variables[key] = var
         minus = ttk.Button(editor, text="−", width=2, command=lambda: self.adjust_field(key, -1))
-        minus.pack(side="left")
+
         plus = ttk.Button(editor, text="+", width=2, command=lambda: self.adjust_field(key, 1))
-        plus.pack(side="right")
+
         self.field_adjusters[key] = (minus, plus)
         entry = PrecisionEntry(caption, var)
         entry.bind("<Control-BackSpace>", lambda e: self.reset_field(key))
@@ -205,7 +213,17 @@ class ControlSettings(ttk.Frame):
         name.bind("<Enter>", lambda e: self.status.set(
             f"{label}   ·   范围 {FIELD_BOUNDS[key][0]:g} ～ {FIELD_BOUNDS[key][1]:g}   ·   双击名称恢复默认值"))
         self.entries[key] = entry
+        entry.configure(width=10, font=("Consolas", 10))
+        if key in ("kp","ki","kd","limit"):
+            ttk.Label(caption, text=unit or "—", width=4, anchor="center", style="Muted.TLabel").pack(side="right")
+        elif unit:
+            name.configure(text=label)
         entry.pack(side="right", padx=(4, 0))
+
+        def fine(event):
+            if event.delta and entry.focus_get() is entry:
+                return self.step_key(key, 1 if event.delta > 0 else -1)
+        entry.bind("<MouseWheel>", fine)
         lower, upper = FIELD_BOUNDS[key]
         step_size = float(FIELD_STEPS[key])
         # Large ranges need finer control near typical gains and noise covariances.
@@ -217,7 +235,7 @@ class ControlSettings(ttk.Frame):
         slider.pack(side="left", fill="x", expand=True, padx=5)
         slider.bind("<Left>", lambda e: self.step_key(key, -1))
         slider.bind("<Right>", lambda e: self.step_key(key, 1))
-        entry.bind("<KeyRelease>", lambda e: self.on_change())
+        entry.bind("<KeyRelease>", lambda e: self.on_change() if e.keysym not in ("Up","Down","Return","Tab","Left","Right") else None)
         entry.bind("<Return>", lambda e: self.on_run())
         entry.bind("<Up>", lambda e: self.step_key(key, 1))
         entry.bind("<Down>", lambda e: self.step_key(key, -1))

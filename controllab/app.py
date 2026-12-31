@@ -162,6 +162,7 @@ class App(tk.Tk):
             self._usage_page = key
         self.current_page = key
         self.status.set("就绪")
+        self.device_state.set("")
         if previous == "sim":
             self.simulation_progress.finish()
         if key == "sim" and self._sim_thread is not None and not self._sim_cancel.is_set():
@@ -295,6 +296,9 @@ class App(tk.Tk):
                 "samples": len(debug.rows) if page == "debug" else len(data["t"]) if data is not None else 0}
 
     def update_context(self):
+        running = self._sim_waiting is not None or (self._sim_thread is not None and not self._sim_cancel.is_set())
+        if running == self.cancel_button.instate(["disabled"]):
+            self.cancel_button.state(["!disabled" if running else "disabled"])
         refresh(self)
 
     def poll_usage(self):
@@ -748,6 +752,8 @@ class App(tk.Tk):
             name.configure(text=label)
             value.configure(text="—" if number is None else f"{number:.3g}{(' ' + unit) if unit else ''}")
             self.fit_metric(value, name)
+            reason = "窗口内没有足够数据或未达到指标条件，请查看更多指标。" if number is None else label
+            value.bind("<Enter>", lambda e, t=reason: self.status.set(t))
         summary = f"{len(trace.t):,} 点"
         if config.signal == "step" and abs(config.target) > 1e-9:
             summary += (f"   RMSE {m['rmse']:.4g}   IAE {m['iae']:.4g} s   峰值 |u| {m['peak_u']:.4g}"

@@ -159,7 +159,7 @@ class WorkspaceActions:
         win.minsize(820, 460)
         pane = ttk.Frame(win, padding=12)
         pane.pack(fill="both", expand=True)
-        ttk.Label(pane, text="选择一条记录恢复，按 Ctrl 多选最多三条仿真结果。模型变化会标记为旧结果。",
+        ttk.Label(pane, text="单选恢复方案   /   Ctrl 多选对比，最多三条曲线   /   模型变化后标记旧结果",
                   foreground=PALETTE["muted"]).pack(anchor="w")
         table = ttk.Treeview(pane, columns=("name","source","time","state"), show="headings", height=5)
         for key, label, width in zip(table["columns"], ("名称","对象 / 处理方法","保存时间","状态"), (210,290,185,165)):

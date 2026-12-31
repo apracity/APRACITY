@@ -91,11 +91,11 @@ class SignalLab(ttk.Frame):
                               ("导出曲线与参数", self.export_data)):
             self.analysis_menu.add_command(label=label, command=action)
         advanced.configure(menu=self.analysis_menu)
-        self.identify_button = ttk.Button(toolbar, text="下一步：模型辨识", command=self.send_to_identification,
+        self.identify_button = ttk.Button(toolbar, text="发送至建模", command=self.send_to_identification,
                                          state="normal" if on_identify is not None else "disabled")
         self.identify_button.pack(side="right", padx=(8, 0))
         self.loading = LoadingProgress(toolbar)
-        ttk.Label(toolbar, textvariable=self.name, foreground=colors["muted"], font=(font, 9)).pack(side="left", padx=8)
+
         self.import_panel = ttk.Frame(self, style="Panel.TFrame", padding=14)
         self.import_error = tk.StringVar(value="")
         # Kept as an alias for integrations that inspected the old import panel.

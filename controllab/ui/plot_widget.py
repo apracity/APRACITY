@@ -32,7 +32,7 @@ class Plot(tk.Canvas):
         self.bind("<Configure>", self._on_configure)
         self.bind("<Destroy>", self._on_destroy, add="+")
         self.bind("<Motion>", self.hover)
-        self.bind("<Leave>", lambda event: self.delete("cursor"))
+        self.bind("<Leave>", lambda event: self.clear_cursor())
         self.bind("<MouseWheel>", self._wheel)
         self.bind("<Button-4>", self._wheel)
         self.bind("<Button-5>", self._wheel)
@@ -42,7 +42,7 @@ class Plot(tk.Canvas):
         self.bind("<ButtonPress-3>", self._pan_start)
         self.bind("<B3-Motion>", self._pan_move)
         self.bind("<ButtonRelease-3>", self._pan_end)
-        self.bind("<Double-Button-1>", lambda event: self.reset_view())
+        self.bind("<Double-Button-1>", self.expand)
         self.bind("<Key-r>", lambda event: self.reset_view())
         self.bind("<Key-R>", lambda event: self.reset_view())
 
@@ -316,7 +316,7 @@ class Plot(tk.Canvas):
         footer_y = bottom + (28 if compact else 35)
         self.create_text(left, footer_y, text=f"{self.x_name} / {self.x_unit}", anchor="w", font=(MONO, 8), fill=PALETTE["muted"])
         if not compact:
-            self.create_text(right, footer_y, text="滚轮缩放 · 右键平移 · R 复位 · Ctrl+单击放大", anchor="e", font=(FONT, 8), fill=PALETTE["muted"])
+            self.create_text(right, footer_y, text="滚轮缩放 · 右键平移 · R 复位 · 双击放大", anchor="e", font=(FONT, 8), fill=PALETTE["muted"])
         self._last_draw_size = self.winfo_width(), self.winfo_height()
 
     def _inside(self, event):
@@ -328,22 +328,43 @@ class Plot(tk.Canvas):
         xmin, xmax = self.visible_x_range()
         return xmin + min(1.0, max(0.0, (pixel - left) / (right - left))) * (xmax - xmin)
 
-    def hover(self, event):
+    peer = None
+
+    def clear_cursor(self):
         self.delete("cursor")
+        if self.peer is not None:
+            self.peer.delete("cursor")
+
+    def hover(self, event):
+        self.clear_cursor()
         if not self.series or self._selection_start is not None or self._pan_origin is not None or not self._inside(event):
             return
         left, top, right, bottom, *_ = self.geometry_data()
         x = self._x_value(event.x)
+        self.show_cursor(x, event.x)
+        if self.peer is not None and self.peer.series:
+            a,b = self.peer.visible_x_range()
+            if a <= x <= b and b > a:
+                l,_,r,*_ = self.peer.geometry_data()
+                self.peer.show_cursor(x, l+(r-l)*(x-a)/(b-a))
+
+    def show_cursor(self, x, pixel):
+        left, top, right, bottom, *_ = self.geometry_data()
         self.cursor = x
         labels = [f"{self.x_name}={x:.5g} {self.x_unit}"]
         for name, sample in self.hover_values(x):
             labels.append(f"{name} —" if sample is None else f"{name} {sample[1]:.5g} @{sample[0]:.5g}")
-        self.create_line(event.x, top, event.x, bottom, fill=PALETTE["focus"], dash=(3, 3), tags="cursor")
-        self.create_rectangle(left + 3, bottom - 27, right - 3, bottom - 3, fill=PALETTE["field"], outline=PALETTE["line"], tags="cursor")
-        text = "  /  ".join(labels)
-        while len(text) > 4 and self._legend_font.measure(text) > right - left - 20:
-            text = text[:-2] + "…"
-        self.create_text(left + 10, bottom - 15, text=text, anchor="w", fill=PALETTE["ink"], font=(FONT, 9), tags="cursor")
+        self.create_line(pixel, top, pixel, bottom, fill=PALETTE["focus"], dash=(3, 3), tags="cursor")
+        # Wrap the entire sample readout on the side opposite the pointer.
+        anchor = "ne" if pixel < (left+right)/2 else "nw"
+        tx = right-7 if anchor == "ne" else left+7
+        item = self.create_text(tx, top+4, text="   ".join(labels), anchor=anchor,
+                                width=max(100,right-left-20), fill=PALETTE["ink"],
+                                font=(FONT, 9), tags="cursor")
+        x1,y1,x2,y2 = self.bbox(item)
+        box = self.create_rectangle(x1-4,y1-2,x2+4,y2+2,fill=PALETTE["field"],
+                                    outline=PALETTE["line"],tags="cursor")
+        self.tag_lower(box,item)
 
     def _wheel(self, event):
         if not self.series or not self._inside(event):

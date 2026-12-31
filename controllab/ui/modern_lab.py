@@ -71,7 +71,7 @@ class ModernLab(tk.Toplevel):
         path.pack(fill="x", pady=(0, 8))
         self.path_buttons = {}
         for index, (topic, label) in enumerate(LEARNING_PATH):
-            button = ttk.Button(path, text=f"{index + 1}  {label}",
+            button = ttk.Button(path, text=label,
                                 command=lambda name=topic: self.select_experiment(name))
             button.grid(row=0, column=index, sticky="ew", padx=(0, 3))
             path.columnconfigure(index, weight=1)

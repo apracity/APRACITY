@@ -59,7 +59,7 @@ class IdentificationPanel(ttk.Frame):
         self.application_note = tk.StringVar(value="先导入实际输入 u 与测量 y，再运行辨识。")
         bar = ttk.Frame(self)
         bar.pack(fill="x", pady=(0, 10))
-        ttk.Button(bar, text="返回数据处理", command=on_import).pack(side="left")
+        ttk.Button(bar, text="信号处理", command=on_import).pack(side="left")
         examples = ttk.Menubutton(bar, text="阶跃示例")
         menu = tk.Menu(examples, tearoff=False)
         for method in ("step_63", "step_peak", "step"):
@@ -67,9 +67,9 @@ class IdentificationPanel(ttk.Frame):
         examples.configure(menu=menu)
         examples.pack(side="left", padx=8)
         ttk.Button(bar, text="多阶跃示例", command=self.load_demo).pack(side="left")
-        self.transfer_button = ttk.Button(bar, text="应用到控制调试", command=self.transfer, style="Accent.TButton", state="disabled")
+        self.transfer_button = ttk.Button(bar, text="用于控制设计", command=self.transfer, style="Accent.TButton", state="disabled")
         self.transfer_button.pack(side="right")
-        self.auto_button = ttk.Button(bar, text="推荐 PI / PID 参数", command=on_tuning or (lambda: None), state="disabled")
+        self.auto_button = ttk.Button(bar, text="自动整定", command=on_tuning or (lambda: None), state="disabled")
         if on_tuning is not None:
             self.auto_button.pack(side="right", padx=8)
         ttk.Button(bar, text="导出辨识结果", command=self.export).pack(side="right", padx=8)
@@ -405,7 +405,7 @@ class IdentificationPanel(ttk.Frame):
                              "PID" if config.get("kd", 0) > 0 else "PI")
         if self.can_transfer(result):
             self.recommendation.set(f"选择对象：{kind}  /  建议控制器：{control_label}")
-            self.application_note.set("可应用到控制调试；先确认输入单位、执行限幅与回放效果。")
+            self.application_note.set("可用于控制设计；先确认输入单位、执行限幅与回放效果。")
             warnings.append("转入控制的坐标与初始状态约定：" + str(stats.get("offset_semantics", "使用辨识输出偏置作为增量零点。")))
         else:
             self.recommendation.set(f"候选对象：{kind}  /  暂不自动应用")
