@@ -360,6 +360,9 @@ class DebugPanel(ttk.Frame):
         self.settings_toggle.configure(text="收起端口设置" if show else "端口设置")
 
     def connect(self):
+        if getattr(self, "transfer_active", lambda: False)():
+            self.connection_note.set("参数事务仍在进行，请等待回读完成后再连接采集。")
+            return
         if self.receiver and self.receiver.status in ("connecting","connected"):
             self.connection_note.set("已连接或正在连接；更换端口前先断开。")
             return

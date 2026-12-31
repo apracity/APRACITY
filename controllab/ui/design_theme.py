@@ -2,11 +2,17 @@
 
 from tkinter import ttk
 
+FONT = "Microsoft YaHei UI"
 MONO = "Consolas"
+SPACE = 4
+TITLE_SIZE, BODY_SIZE, DETAIL_SIZE = 13, 10, 9
+ICON_SIZE, LINE_WIDTH = 16, 2
+EDIT_DELAY_MS = 240
+PANEL_WIDTH = 324
 PALETTE = {
-    "bg": "#e7e8e2", "card": "#f8f8f2", "ink": "#252a25", "muted": "#596052",
-    "line": "#b9bfb0", "accent": "#e8ed38", "accent_hover": "#f5f873", "field": "#eef0e6",
-    "nav": "#20251f", "nav_hover": "#353c31", "nav_muted": "#b8c0ae", "focus": "#5b654b",
+    "bg": "#f2f3ef", "card": "#fafaf7", "ink": "#202420", "muted": "#626862",
+    "line": "#d3d7d0", "accent": "#e4eb21", "accent_hover": "#f5f873", "field": "#f0f1eb",
+    "nav": "#1c211d", "nav_hover": "#353c31", "nav_muted": "#b8c0ae", "focus": "#5b654b",
     "blue": "#335f74", "orange": "#9d632c", "green": "#3f7657", "purple": "#775274",
     "compare": "#007a89", "third": "#b04436",
     "raw": "#818b79", "grid": "#dde1d5", "grid_minor": "#eceee5", "disabled": "#858d7d",
@@ -26,21 +32,23 @@ def apply_styles(root, font):
     s.configure("Muted.TLabel", background=p["card"], foreground=p["muted"], font=(font, 9))
     s.configure("Rail.TLabel", background=p["bg"], foreground=p["muted"], font=(MONO, 9))
     s.configure("Value.TLabel", background=p["card"], foreground=p["ink"], font=(MONO, 23, "bold"))
-    s.configure("TButton", padding=(12, 9), background=p["card"], foreground=p["ink"], borderwidth=1,
+    s.configure("TButton", padding=(SPACE*2, SPACE), background=p["card"], foreground=p["ink"], borderwidth=1,
                 bordercolor=p["line"], lightcolor=p["line"], darkcolor=p["line"], font=(font, 10), relief="solid")
     s.map("TButton", background=[("disabled", p["field"]), ("pressed", p["nav"]), ("active", p["field"])],
           foreground=[("disabled", p["disabled"]), ("pressed", p["card"])],
           bordercolor=[("focus", p["focus"]), ("active", p["focus"])])
+    s.configure("TMenubutton", padding=(8, 4), font=(font, BODY_SIZE),
+                background=p["card"], foreground=p["ink"], bordercolor=p["line"])
     s.configure("Accent.TButton", background=p["accent"], foreground=p["ink"], bordercolor=p["ink"],
                 lightcolor=p["accent"], darkcolor=p["accent"], font=(font, 10, "bold"))
     s.map("Accent.TButton", background=[("disabled", p["field"]), ("pressed", p["ink"]), ("active", p["accent_hover"])],
           foreground=[("disabled", p["disabled"]), ("pressed", p["accent"]), ("active", p["ink"])],
           bordercolor=[("focus", p["ink"]), ("active", p["ink"])])
-    s.configure("TEntry", fieldbackground=p["field"], foreground=p["ink"], padding=5, bordercolor=p["line"],
+    s.configure("TEntry", fieldbackground=p["field"], foreground=p["ink"], padding=SPACE, bordercolor=p["line"],
                 lightcolor=p["line"], darkcolor=p["line"], insertcolor=p["ink"])
     s.map("TEntry", fieldbackground=[("disabled", p["card"])], foreground=[("disabled", p["disabled"])],
           bordercolor=[("focus", p["focus"])])
-    s.configure("TCombobox", padding=6, fieldbackground=p["field"], background=p["field"], foreground=p["ink"],
+    s.configure("TCombobox", padding=SPACE, fieldbackground=p["field"], background=p["field"], foreground=p["ink"],
                 arrowcolor=p["ink"], bordercolor=p["line"], lightcolor=p["line"], darkcolor=p["line"])
     s.map("TCombobox", fieldbackground=[("readonly", p["field"])], selectbackground=[("readonly", p["field"])],
           selectforeground=[("readonly", p["ink"])], bordercolor=[("focus", p["focus"])])
@@ -48,7 +56,7 @@ def apply_styles(root, font):
                 indicatorforeground=p["ink"], indicatormargin=(0, 0, 7, 0))
     s.map("TCheckbutton", background=[("active", p["card"])], indicatorbackground=[("selected", p["accent"])])
     s.configure("TNotebook", background=p["bg"], borderwidth=0, tabmargins=(0, 0, 0, 0))
-    s.configure("TNotebook.Tab", padding=(15, 8), background=p["field"], foreground=p["muted"], font=(font, 10),
+    s.configure("TNotebook.Tab", padding=(SPACE*2, SPACE+1), background=p["field"], foreground=p["muted"], font=(font, 10),
                 bordercolor=p["line"], lightcolor=p["line"], darkcolor=p["line"])
     s.map("TNotebook.Tab", background=[("selected", p["accent"]), ("active", p["card"])],
           foreground=[("selected", p["ink"]), ("active", p["ink"])])

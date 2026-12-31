@@ -9,10 +9,7 @@ import math
 import tkinter as tk
 import tkinter.font as tkfont
 
-from controllab.ui.design_theme import MONO, PALETTE
-
-
-FONT = "Microsoft YaHei UI"
+from controllab.ui.design_theme import MONO, PALETTE, FONT, LINE_WIDTH
 
 
 class Plot(tk.Canvas):
@@ -48,6 +45,21 @@ class Plot(tk.Canvas):
         self.bind("<Double-Button-1>", lambda event: self.reset_view())
         self.bind("<Key-r>", lambda event: self.reset_view())
         self.bind("<Key-R>", lambda event: self.reset_view())
+
+        self.bind("<Control-Button-1>", self.expand)
+        self.bind("<F11>", self.expand)
+
+    def expand(self, event=None):
+        """Independent zoom/pan of a fixed snapshot without changing source limits."""
+        window = tk.Toplevel(self)
+        window.title(self.title + "  /  快照")
+        window.geometry(f"{min(1280,self.winfo_screenwidth()-40)}x{min(760,self.winfo_screenheight()-96)}")
+        plot = Plot(window, self.title, self.unit, self.x_name, self.x_unit, self.include_zero)
+        plot.pack(fill="both", expand=True)
+        plot.set_data(self.series)
+        window.bind("<Escape>", lambda e: window.destroy())
+        plot.focus_set()
+        return "break"
 
     def _on_configure(self, event):
         if (not self._plot_destroyed and
@@ -252,6 +264,11 @@ class Plot(tk.Canvas):
         self.create_rectangle(13, title_y-7, 18, title_y+7, fill=PALETTE["accent"], outline=PALETTE["ink"])
         self.create_text(27, title_y, text=self.title, anchor="w", font=(FONT, 10 if compact else 11, "bold"), fill=PALETTE["ink"])
         self.create_text(right, title_y, text=self.unit, anchor="e", font=(FONT, 8 if compact else 9), fill=PALETTE["muted"])
+        if not any(xs for _, _, xs, _, _ in self.series):
+            self.create_text((left+right)/2, (top+bottom)/2, text="等待数据",
+                             fill=PALETTE["muted"], font=(FONT, 9))
+            self._last_draw_size = self.winfo_width(), self.winfo_height()
+            return
         divisions = 1 if bottom - top < 35 else 2 if bottom - top < 100 else 4
         for i in range(divisions + 1):
             py, value = top + (bottom - top) * i / divisions, hi - (hi - lo) * i / divisions
@@ -290,7 +307,7 @@ class Plot(tk.Canvas):
                 paths.append(path)
             # Windows Tk uses a costly drawing path for wide dashed polylines.
             for path in paths:
-                self.create_line(*path, fill=color, width=1 if dashed else 2,
+                self.create_line(*path, fill=color, width=1 if dashed else LINE_WIDTH,
                                  dash=(5, 4) if dashed else (), tags="series")
             if len(points) == 1:
                 x, y = points[0]
@@ -299,7 +316,7 @@ class Plot(tk.Canvas):
         footer_y = bottom + (28 if compact else 35)
         self.create_text(left, footer_y, text=f"{self.x_name} / {self.x_unit}", anchor="w", font=(MONO, 8), fill=PALETTE["muted"])
         if not compact:
-            self.create_text(right, footer_y, text="滚轮缩放 · 框选 · 右键平移 · 双击/R复位", anchor="e", font=(FONT, 8), fill=PALETTE["muted"])
+            self.create_text(right, footer_y, text="滚轮缩放 · 右键平移 · R 复位 · Ctrl+单击放大", anchor="e", font=(FONT, 8), fill=PALETTE["muted"])
         self._last_draw_size = self.winfo_width(), self.winfo_height()
 
     def _inside(self, event):

@@ -5,6 +5,7 @@ from unittest.mock import patch
 import xml.etree.ElementTree as ET
 from types import SimpleNamespace
 
+from controllab.ui.design_theme import PALETTE
 from controllab.ui.plot_widget import Plot
 
 
@@ -175,7 +176,7 @@ class PlotTests(unittest.TestCase):
         text = self.plot.svg()
         svg = ET.fromstring(text)
         namespace = {"s": "http://www.w3.org/2000/svg"}
-        self.assertEqual(svg.find("s:rect", namespace).attrib["fill"], "#f8f8f2")
+        self.assertEqual(svg.find("s:rect", namespace).attrib["fill"], PALETTE["card"])
         labels = [node.text for node in svg.findall("s:text", namespace)]
         self.assertIn("原始 & 处理后", labels)
         self.assertIn("f / Hz", labels)

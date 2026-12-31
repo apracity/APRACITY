@@ -6,7 +6,6 @@ import math
 import queue
 import threading
 import tkinter as tk
-import tkinter.font as tkfont
 from dataclasses import asdict
 from pathlib import Path
 from tkinter import filedialog, messagebox, ttk
@@ -15,22 +14,18 @@ from controllab.core.control_core import (Config, CONTROLLERS, MODELS, OBSERVERS
                           metrics, simulate, SimulationCancelled)
 from controllab.ui.signal_lab import SignalLab, PARAMETERS
 from controllab.ui.plot_widget import Plot
-from controllab.ui.loading import LoadingProgress
-from controllab.ui.page_viewport import WorkspaceViewport
+from controllab.ui.shell import build_shell
+from controllab.ui.control_workspace import build_simulation
+from controllab.ui.control_settings import FIELD_STEPS
 from controllab.ui.debug_ui import DebugPanel
 from controllab.ui.identification_ui import IdentificationPanel
 from controllab.io.experiment_state import load_project, save_project, validate_project
 from controllab.core.data_analysis import ALGORITHMS, process_signal
-from controllab.ui.design_theme import PALETTE, MONO, apply_styles
+from controllab.ui.design_theme import PALETTE, FONT, EDIT_DELAY_MS, apply_styles
 from controllab.core.parameter_adjust import validate_numeric_step
-from controllab.ui.control_settings import ControlSettings, FIELD_STEPS
 from controllab.ui.usage_guide import GuidancePanel
-from controllab.ui.tuning_ui import TuningPanel
 from controllab.ui.review_ui import ReviewPanel
 from controllab.ui.health_ui import HealthPanel
-from controllab.ui.frequency_ui import FrequencyPanel
-from controllab.ui.control_design_ui import ControlDesignPanel
-from controllab.ui.deployment_ui import DeploymentPanel
 from controllab.io.experiment_report import build_report, report_filename, write_report
 from controllab.paths import data_dir, resource_path
 from controllab.application.workspace import Workspace, UNITS, model_signature, incompatibilities, performance
@@ -38,15 +33,10 @@ from controllab.ui.workspace_ui import WorkspaceActions
 
 ROOT = Path(__file__).resolve().parents[1]
 COLORS = PALETTE
-FONT = "Microsoft YaHei UI"
 
 
-PAGE_GUIDE = {"signal": ("数据处理", "对照原始与处理后波形，检查噪声与时序，再送入建模辨识。", "02 / DATA PROCESSING"),
-    "data": ("建模辨识", "先看电机方程，从开环阶跃或实测频响建立模型，用新记录复验。", "03 / SYSTEM IDENTIFICATION"),
-    "sim": ("控制调试", "确认辨识得到的模型与控制器，仿真通过后登记实机设置。", "04 / CONTROL DEBUGGING"),
-    "debug": ("采集验证", "USB / 蓝牙 COM 采集或导入记录，先检查数据协议、丢帧与时间。", "01 / ACQUISITION & VALIDATION"),
-    "review": ("实测复盘", "导入实际调控数据，对比仿真，再计算微调建议并进入下一轮验证。", "05 / RESPONSE REVIEW"),
-    "help": ("使用说明", "选择要做的事，直接点操作卡片；状态会跟随当前实验更新。", "06 / INTERACTIVE GUIDANCE")}
+PAGE_GUIDE = {"signal": "数据处理", "data": "建模辨识", "sim": "控制调试",
+              "debug": "采集验证", "review": "实测复盘", "help": "使用说明"}
 
 
 class ScrollPanel(ttk.Frame):
@@ -54,7 +44,7 @@ class ScrollPanel(ttk.Frame):
         super().__init__(parent, style="Card.TFrame")
         self.canvas = tk.Canvas(self, bg=COLORS["card"], highlightthickness=0, width=290)
         scrollbar = ttk.Scrollbar(self, orient="vertical", command=self.canvas.yview)
-        self.inner = ttk.Frame(self.canvas, style="Card.TFrame", padding=(18, 10))
+        self.inner = ttk.Frame(self.canvas, style="Card.TFrame", padding=(10, 6))
         window = self.canvas.create_window((0, 0), window=self.inner, anchor="nw")
         self.inner.bind("<Configure>", lambda e: self.canvas.configure(scrollregion=self.canvas.bbox("all")))
         self.canvas.bind("<Configure>", lambda e: self.canvas.itemconfigure(window, width=e.width))
@@ -80,8 +70,8 @@ class App(tk.Tk):
         icon = resource_path("assets", "control_lab_black_yellow.ico")
         if icon.exists():
             self.iconbitmap(str(icon))
-        self.geometry("1460x940")
-        self.minsize(1180, 760)
+        self.geometry(f"{min(1460, self.winfo_screenwidth()-32)}x{min(940, self.winfo_screenheight()-96)}")
+        self.minsize(1100, 660)
         self.configure(bg=COLORS["bg"])
         self.option_add("*Font", (FONT, 10))
         self.trace = self.baseline = self.imported = None
@@ -104,8 +94,8 @@ class App(tk.Tk):
         self.workspace = Workspace()
         self.projects = WorkspaceActions(self, data_dir())
         self.styles()
-        self.build_shell()
-        self.build_simulation()
+        build_shell(self)
+        build_simulation(self, ScrollPanel)
         self.signal_lab = SignalLab(self.pages["signal"], Plot, ScrollPanel, COLORS, FONT, self.status,
                                     on_identify=self.send_identification, on_health=self.inspect_import_mapping)
         self.signal_lab.pack(fill="both", expand=True)
@@ -118,6 +108,7 @@ class App(tk.Tk):
         ttk.Button(intake, text="采样 / 时序体检", command=self.open_capture_health).pack(side="left", padx=8)
         self.debug_panel = DebugPanel(self.pages["debug"], Plot, COLORS, FONT, self.status, self.receive_recording, get_analysis_target=lambda: self.signal_lab.dataset)
         self.debug_panel.pack(fill="both", expand=True)
+        self.debug_panel.transfer_active = lambda: self.deployment_panel.poll_job is not None
         self.review_panel = ReviewPanel(self.pages["review"], Plot, COLORS, FONT, self.status,
                                         lambda: self.signal_lab.dataset, self.import_review_recording,
                                         lambda: self.show_page("debug"), self.register_deployed_config,
@@ -146,76 +137,6 @@ class App(tk.Tk):
     def styles(self):
         apply_styles(self,FONT)
 
-    def build_shell(self):
-        sidebar = tk.Frame(self, bg=COLORS["nav"], width=196)
-        sidebar.pack(side="left", fill="y")
-        sidebar.pack_propagate(False)
-        emblem = tk.Canvas(sidebar,width=148,height=60,bg=COLORS["nav"],highlightthickness=0)
-        emblem.pack(anchor="w",padx=24,pady=(28,12))
-        emblem.create_polygon(0,0,76,0,76,39,63,52,0,52,fill=COLORS["accent"],outline="")
-        emblem.create_text(37,26,text="C / L",font=(MONO,21,"bold"),fill=COLORS["ink"])
-        tk.Label(sidebar, text="经典控制实验室", bg=COLORS["nav"], fg="white", font=(FONT, 13, "bold")).pack(anchor="w", padx=24)
-        tk.Frame(sidebar, bg=COLORS["focus"], height=1).pack(fill="x", padx=24, pady=(16, 15))
-        tk.Label(sidebar, text="工程流程", bg=COLORS["nav"], fg=COLORS["nav_muted"],
-                 font=(FONT, 9)).pack(anchor="w", padx=24, pady=(0, 3))
-        self.nav_buttons = {}
-        for key, label in (("debug", "01   采集验证"), ("signal", "02   数据处理"), ("data", "03   建模辨识"),
-                           ("sim", "04   控制调试"), ("review", "05   实测复盘"), ("help", "使用说明")):
-            if key == "help":
-                tk.Label(sidebar, text="学习与参考", bg=COLORS["nav"], fg=COLORS["nav_muted"],
-                         font=(FONT, 9)).pack(anchor="w", padx=24, pady=(14, 3))
-                ttk.Button(sidebar, text="现代控制实验", command=self.open_modern_lab).pack(fill="x", padx=18, pady=3)
-            button = tk.Button(sidebar, text=label, command=lambda k=key: self.navigate_page(k), bg=COLORS["nav"], fg=COLORS["nav_muted"],
-                               activebackground=COLORS["accent"], activeforeground=COLORS["ink"], relief="flat", bd=0, anchor="w",
-                               highlightthickness=1, highlightbackground=COLORS["nav"], highlightcolor=COLORS["accent"],
-                               padx=18, pady=12, cursor="hand2")
-            button.pack(fill="x", padx=12, pady=3)
-            self.nav_buttons[key] = button
-        body = ttk.Frame(self, padding=(24, 20, 24, 10))
-        body.pack(side="left", fill="both", expand=True)
-        header = ttk.Frame(body)
-        header.pack(fill="x", pady=(0, 13))
-        header.columnconfigure(0, weight=1)
-        titles = ttk.Frame(header)
-        titles.grid(row=0, column=0, sticky="ew")
-        self.page_kicker=ttk.Label(titles,text="01 / CONTROL SIMULATION",style="Rail.TLabel",font=(MONO,9))
-        self.page_kicker.pack(anchor="w",pady=(0,4))
-        self.page_title = ttk.Label(titles, text="仿真实验", font=(FONT, 22, "bold"))
-        self.page_title.pack(anchor="w")
-        self.page_subtitle = ttk.Label(titles, text="", foreground=COLORS["muted"], wraplength=650)
-        self.page_subtitle.pack(anchor="w", pady=(6, 0))
-        titles.bind("<Configure>", lambda event: self.page_subtitle.configure(wraplength=max(220, event.width-10)))
-        header_tools = ttk.Frame(header)
-        header_tools.grid(row=0, column=1, sticky="e", padx=(12, 0))
-        file_button = ttk.Menubutton(header_tools, text="实验文件")
-        file_button.pack(side="right", padx=(8, 0))
-        self.project_menu = tk.Menu(file_button, tearoff=False)
-        self.project_menu.configure(postcommand=lambda: self.projects.populate(self.project_menu))
-        self.projects.populate(self.project_menu)
-        file_button.configure(menu=self.project_menu)
-        ttk.Button(header_tools, text="使用说明 F1", command=self.show_usage).pack(side="right")
-        reset_button = ttk.Menubutton(sidebar, text="恢复默认")
-        reset_button.pack(side="bottom", fill="x", padx=18, pady=(0, 4))
-        self.reset_menu = tk.Menu(reset_button, tearoff=False)
-        self.reset_menu.add_command(label="当前页参数（保留数据）", command=lambda: self.reset_defaults("current"))
-        self.reset_menu.add_command(label="全部实验参数（保留数据与连接）", command=lambda: self.reset_defaults("all"))
-        self.reset_menu.add_separator()
-        self.reset_menu.add_command(label="撤销上次恢复", command=self.undo_reset, state="disabled")
-        reset_button.configure(menu=self.reset_menu)
-        rule=tk.Frame(body,height=3,bg=COLORS["ink"])
-        rule.pack_propagate(False)
-        rule.pack(fill="x",pady=(0,14))
-        tk.Frame(rule,width=90,bg=COLORS["accent"]).pack(side="left",fill="y")
-        self.host = WorkspaceViewport(body, self.nav_buttons)
-        self.host.pack(fill="both", expand=True)
-        self.pages = self.host.pages
-        statusbar=tk.Frame(body,bg=COLORS["nav"])
-        statusbar.pack(side="bottom",fill="x",pady=(12,0),before=self.host)
-        self.statusbar=statusbar
-        tk.Frame(statusbar,width=4,bg=COLORS["accent"]).pack(side="left",fill="y")
-        tk.Label(statusbar,text="LOCAL",bg=COLORS["nav"],fg=COLORS["accent"],font=(MONO,9)).pack(side="right",padx=12,pady=7)
-        tk.Label(statusbar,textvariable=self.status,bg=COLORS["nav"],fg=COLORS["card"],font=(FONT,9),anchor="w").pack(side="left",fill="x",expand=True,padx=12,pady=7)
-
     def reveal(self):
         self._reveal_id = None
         if not self._closed:
@@ -229,7 +150,7 @@ class App(tk.Tk):
 
     def navigate_page(self, key):
         if not self._closed and (key != self.current_page or self.host.busy):
-            self.host.navigate(PAGE_GUIDE[key][0], lambda: self.show_page(key))
+            self.host.navigate(PAGE_GUIDE[key], lambda: self.show_page(key))
 
     def show_page(self, key):
         previous = getattr(self, "current_page", None)
@@ -246,10 +167,9 @@ class App(tk.Tk):
             self.debug_panel.page_visible = key == "debug"
         if hasattr(self, "signal_lab"):
             self.signal_lab.fourier_page_visible(key == "signal")
-        name, subtitle, kicker = PAGE_GUIDE[key]
-        self.page_title.configure(text=name)
-        self.page_subtitle.configure(text=subtitle)
-        self.page_kicker.configure(text=kicker)
+        self.page_title.configure(text=PAGE_GUIDE[key])
+        self.update_context()
+        self.page_kicker.configure(width=14 if key != "sim" else 12)
         if previous is not None:
             self.nav_buttons[previous].configure(bg=COLORS["nav"], fg=COLORS["nav_muted"])
         self.nav_buttons[key].configure(bg=COLORS["accent"], fg=COLORS["ink"])
@@ -376,9 +296,30 @@ class App(tk.Tk):
                 "device_connected": bool(debug.receiver and debug.receiver.status in ("connected", "connecting")),
                 "samples": len(debug.rows) if page == "debug" else len(data["t"]) if data is not None else 0}
 
+    def update_context(self):
+        try:
+            c = self.get_config()
+            state = "计算中" if self._sim_thread and not self._sim_cancel.is_set() else (
+                "已完成" if self.trace and c == self.last_config else "待计算")
+            controller = "串级" if c.cascade else c.controller.upper()
+            text = f"{MODELS[c.model]}   /   {controller}   /   Ts {c.dt:.6g} s   ·   {state}"
+        except (ValueError, OverflowError):
+            text = "参数待检查"
+        self.page_subtitle.configure(text=text)
+
     def poll_usage(self):
         if self._closed:
             return
+        receiver = self.debug_panel.receiver
+        state = {"connected":"已连接", "connecting":"连接中"}.get(getattr(receiver, "status", ""), "未连接")
+        source = self.signal_lab.dataset
+        name = str(source["name"])[:14] if source else "无数据"
+        mode = "实机参数" if (self.current_page == "sim" and
+                              self.control_tabs.select() == str(self.deployment_page)) else (
+            "本地仿真" if self.current_page == "sim" else name)
+        text = f"{mode}  ·  串口{state}"
+        if text != self.device_state.get():
+            self.device_state.set(text)
         if self.current_page == "help":
             self.usage_guide.update_context(self._usage_page, self.usage_context())
         self._usage_poll_id = self.after(350, self.poll_usage)
@@ -496,116 +437,6 @@ class App(tk.Tk):
         self.show_page("sim")
         return True
 
-    def build_simulation(self):
-        page = self.pages["sim"]
-        bar = ttk.Frame(page)
-        bar.pack(fill="x", pady=(0, 12))
-        self.preset = tk.StringVar(value=next(iter(PRESETS)))
-        preset_button = ttk.Menubutton(bar, text="实验方案")
-        preset_button.pack(side="left")
-        presets = tk.Menu(preset_button, tearoff=False)
-        for name in PRESETS:
-            presets.add_command(label=name, command=lambda selected=name: self.apply_preset(selected))
-        preset_button.configure(menu=presets)
-        ttk.Button(bar, text="保存方案", command=self.projects.save_run).pack(side="left", padx=4)
-        ttk.Button(bar, text="历史对比", command=self.projects.open).pack(side="left")
-        toolbox = ttk.Menubutton(bar, text="实验工具")
-        toolbox.pack(side="right")
-        self.tools_menu = tk.Menu(toolbox, tearoff=False)
-        self.tools_menu.add_command(label="现代控制实验", command=self.open_modern_lab)
-        self.tools_menu.add_command(label="PID 分项诊断", command=self.open_pid_inspector)
-        self.tools_menu.add_separator()
-        self.parameter_menu = tk.Menu(self.tools_menu, tearoff=False)
-        self.parameter_menu.add_command(label="载入控制参数", command=self.load_config)
-        self.parameter_menu.add_command(label="保存控制参数", command=self.save_config)
-        self.tools_menu.add_cascade(label="控制参数文件", menu=self.parameter_menu)
-        self.tools_menu.add_command(label="登记实机参数到复盘", command=self.register_deployed_config)
-        toolbox.configure(menu=self.tools_menu)
-        self.control_tabs = ttk.Notebook(page)
-        self.control_tabs.pack(fill="both", expand=True)
-        self.manual_page, self.tuning_page = ttk.Frame(self.control_tabs), ttk.Frame(self.control_tabs)
-        self.control_tabs.add(self.manual_page, text="手动调试与对照")
-        self.control_tabs.add(self.tuning_page, text="从数据自动推荐参数")
-        content = ttk.Frame(self.manual_page)
-        content.pack(fill="both", expand=True)
-        left = ttk.Frame(content, style="Panel.TFrame", width=308)
-        left.pack(side="left", fill="y", padx=(0, 16))
-        left.pack_propagate(False)
-        self.editor = ControlSettings(left, ScrollPanel, self.status, self.schedule,
-                                      lambda: self.run(background=True), self.control_method_changed, self.auto)
-        self.editor.pack(fill="both", expand=True)
-        # Existing integrations use these widget/variable handles. The editor owns them.
-        self.variables, self.field_steps = self.editor.variables, self.editor.field_steps
-        self.entries, self.field_adjusters = self.editor.entries, self.editor.field_adjusters
-        self.field_labels, self.step_entries = self.editor.field_labels, self.editor.step_entries
-        self.combos, self.field_frames = self.editor.combos, self.editor.field_frames
-        self.observer_box = self.editor.observer_box
-        self.observer_panel, self.observer_help = self.editor.observer_panel, self.editor.observer_help
-        self.controller_help, self.formula = self.editor.controller_help, self.editor.formula
-        ttk.Button(left, text="运行仿真   Ctrl + Enter", style="Accent.TButton", command=lambda: self.run(background=True)).pack(fill="x", padx=15, pady=(10, 5))
-        ttk.Button(left, text="取消计算", command=self.cancel_simulation).pack(fill="x", padx=15, pady=(0, 10))
-        right = ttk.Frame(content)
-        right.pack(side="left", fill="both", expand=True)
-        self.metric_values = []
-        cards = ttk.Frame(right)
-        right.columnconfigure(0,weight=1)
-        right.rowconfigure(1,weight=3,minsize=115)
-        right.rowconfigure(2,weight=2,minsize=100)
-        cards.grid(row=0,column=0,sticky="ew",pady=(0,12))
-        for i, title in enumerate(("超调量", "上升时间 10–90%", "调节时间 ±2%", "末段平均误差")):
-            card = ttk.Frame(cards, style="Panel.TFrame", padding=(14, 12))
-            card.grid(row=0, column=i, sticky="nsew", padx=(0, 8 if i < 3 else 0))
-            cards.columnconfigure(i, weight=1, uniform="metric")
-            name = ttk.Label(card, text=title, style="Muted.TLabel", font=(FONT, 9))
-            name.pack(anchor="w")
-            value = ttk.Label(card, text="—", style="Value.TLabel",font=(MONO,23,"bold"))
-            value.metric_font = tkfont.Font(self, family=MONO, size=23, weight="bold")
-            value.configure(font=value.metric_font)
-            value.pack(anchor="w", pady=(8, 0))
-            card.bind("<Configure>", lambda event, v=value, n=name: self.fit_metric(v, n))
-            self.metric_values.append((name, value))
-        self.response_plot = Plot(right, "目标与输出", "归一化输出", height=330)
-        self.response_plot.grid(row=1,column=0,sticky="nsew",pady=(0,12))
-        self.control_plot = Plot(right, "控制量", "归一化输入", height=200)
-        self.control_plot.grid(row=2,column=0,sticky="nsew")
-        tools = ttk.Frame(right)
-        tools.grid(row=3,column=0,sticky="ew",pady=(12,0))
-        self.simulation_tools=tools
-        self.simulation_progress = LoadingProgress(tools)
-        for label, action in (("设为对照", self.pin_baseline), ("清除对照", self.clear_baseline)):
-            button = ttk.Button(tools, text=label, command=action)
-            button.pack(side="left", padx=(0, 7))
-        export = ttk.Menubutton(tools, text="导出 ▾")
-        export.pack(side="left", padx=(0, 7))
-        menu = tk.Menu(export, tearoff=False)
-        for label, action in (("导出 CSV", self.export_csv), ("导出图 SVG", self.export_svg),
-                              ("导出报告", self.export_report), ("导出 C 控制器", self.export_controller)):
-            menu.add_command(label=label, command=action)
-        export.configure(menu=menu)
-        self.export_menu = menu
-        self.summary = ttk.Label(right, text="", foreground=COLORS["muted"], wraplength=850, font=(FONT, 9))
-        self.summary.grid(row=4,column=0,sticky="ew",pady=(10,0))
-        right.bind("<Configure>", lambda event: self.summary.configure(wraplength=max(300, event.width-10)))
-        self.tuning_panel = TuningPanel(self.tuning_page, Plot, COLORS, FONT, self.status,
-                                        self.tuning_source, self.get_config, self.adopt_tuning, self.undo_tuning,
-                                        lambda: self.show_page("data"))
-        self.tuning_panel.pack(fill="both", expand=True)
-        self.frequency_page = ttk.Frame(self.control_tabs)
-        self.control_tabs.add(self.frequency_page, text="频域体检与极点")
-        self.frequency_panel = FrequencyPanel(self.frequency_page, Plot, COLORS, FONT, self.status,
-                                              self.get_config, self.open_time_domain)
-        self.frequency_panel.pack(fill="both", expand=True)
-        self.design_page = ttk.Frame(self.control_tabs)
-        self.control_tabs.add(self.design_page, text="经典设计与模型复验")
-        self.design_panel = ControlDesignPanel(self.design_page, Plot, COLORS, FONT, self.get_config, self.adopt_robust_candidate)
-        self.design_panel.pack(fill="both", expand=True)
-        self.deployment_page = ttk.Frame(self.control_tabs)
-        self.control_tabs.add(self.deployment_page, text="参数下发与回读")
-        self.deployment_panel = DeploymentPanel(self.deployment_page, COLORS, FONT, self.get_config,
-                                                on_verified=self.deployment_verified,
-                                                is_capture_active=lambda: bool(self.debug_panel.receiver and self.debug_panel.receiver.status in ("connecting", "connected")))
-        self.deployment_panel.pack(fill="both", expand=True)
-
     def adopt_robust_candidate(self, config):
         self.set_config(config)
         self.control_tabs.select(self.manual_page)
@@ -618,6 +449,13 @@ class App(tk.Tk):
         self.review_panel.register_config(config, offset, confirmed=True)
         self.review_panel.note.set(f"CP1 版本 {result.revision} 已在 {result.port} 应答并回读匹配；已登记发送时参数，下一步采集真实响应复验。")
         self.status.set(f"设备参数版本 {result.revision} 已回读确认并登记到实测复盘。")
+
+    def show_simulation_details(self):
+        if self.ensure_trace():
+            info = self.trace.controller_info or "当前仿真使用离散 PID。"
+            messagebox.showinfo("仿真详情", self.summary.cget("text") + "\\n" + info +
+                                "\\n末段误差是最后 10% 样本的平均误差，不能证明稳态。"
+                                "超调与调节受扰动及观察窗口影响。", parent=self)
 
     def open_pid_inspector(self):
         if not self.ensure_trace() or self.last_config.controller != "pid":
@@ -747,7 +585,7 @@ class App(tk.Tk):
     def fit_metric(self, value, name):
         width = max(50, value.master.winfo_width() - 30)
         font = value.metric_font
-        for size in range(23, 10, -1):
+        for size in range(15, 7, -1):
             font.configure(size=size)
             if font.measure(value.cget("text")) <= width:
                 break
@@ -780,6 +618,7 @@ class App(tk.Tk):
                 self.preset.set(name)
                 break
         self.editor.set_config(config)
+        self.update_context()
 
     def get_config(self):
         return self.editor.get_config()
@@ -791,8 +630,9 @@ class App(tk.Tk):
         if self.pending:
             self.after_cancel(self.pending)
             self.pending = None
+        self.update_context()
         if self.auto.get():
-            self.pending = self.after(240, lambda: self.run(quiet=True, background=True))
+            self.pending = self.after(EDIT_DELAY_MS, lambda: self.run(quiet=True, background=True))
 
     def run(self, quiet=False, background=False):
         if self.pending:
@@ -843,6 +683,7 @@ class App(tk.Tk):
                 self._sim_results.put((generation, config, None, str(exc), quiet))
         self._sim_thread = threading.Thread(target=work, daemon=True)
         self._sim_thread.start()
+        self.update_context()
 
     def poll_simulation(self):
         if self._closed:
@@ -857,6 +698,7 @@ class App(tk.Tk):
                     current = False
                 if current:
                     if error:
+                        self.update_context()
                         self.status.set("计算失败：" + error)
                         if not quiet:
                             messagebox.showerror("计算失败", error, parent=self)
@@ -881,6 +723,8 @@ class App(tk.Tk):
             self._sim_cancel.set()
         if hasattr(self, "simulation_progress"):
             self.simulation_progress.finish()
+        if not self._closed:
+            self.update_context()
         self.status.set("已取消计算；保留上一次完成的结果。")
 
     def ensure_trace(self):
@@ -902,6 +746,7 @@ class App(tk.Tk):
             self._identified_signature = None
             self._model_offset = 0.0
         self.last_config, self.trace = config, trace
+        self.frequency_panel.refresh_config()
         formulas = {"first": "G(s) = K / (τs + 1)", "second": "G(s) = Kωn² / (s² + 2ζωns + ωn²)",
                     "position": "G(s) = K / [s(τs + 1)]", "double": "G(s) = K / s²"}
         self.formula.configure(text=formulas[config.model])
@@ -917,10 +762,20 @@ class App(tk.Tk):
             name.configure(text=label)
             value.configure(text="—" if number is None else f"{number:.3g}{(' ' + unit) if unit else ''}")
             self.fit_metric(value, name)
-        self.summary.configure(text=f"RMSE {m['rmse']:.4g}    ·    IAE {m['iae']:.4g}    ·    饱和采样 {m['saturation']:.1f}%    ·    {len(trace.t):,} 点\n"
-                                    + (trace.controller_info if trace.controller_info else "阶跃指标基于整个观测窗口；“—”表示不适用或窗口内未达到。扰动会影响调节时间。")
-                                    + ("  额外时延未在设计中补偿。" if config.controller != "pid" and config.delay else "")
-                                    + ("\n" + self.model_context if self.model_context else ""))
+        summary = f"{len(trace.t):,} 点"
+        if config.signal == "step" and abs(config.target) > 1e-9:
+            summary += (f"   RMSE {m['rmse']:.4g}   IAE {m['iae']:.4g} s   峰值 |u| {m['peak_u']:.4g}"
+                        f"   饱和 {m['saturation']:.2f}%")
+            if m["settling"] is None:
+                summary += "   — 窗口内未持续进入 ±2% 带"
+            if m["rise"] is None:
+                summary += "   未完成 10–90% 上升"
+        else:
+            summary += "   非单次非零阶跃，阶跃指标不适用"
+        if config.controller != "pid" and config.delay:
+            summary += "   设计未补偿额外时延"
+        self.summary.configure(text=summary + ("  "+self.model_context if self.model_context else ""))
+        self.update_context()
         self.status.set(self.comparison_warning or f"计算完成  /  {MODELS[config.model]}  /  {CONTROLLERS[config.controller]}  /  Ts = {config.dt:g} s")
         return True
 
@@ -928,6 +783,8 @@ class App(tk.Tk):
         self.comparison_warning = ""
         tr = self.trace
         series = [("目标 r", COLORS["orange"], tr.t, tr.r, True), ("输出 y", COLORS["blue"], tr.t, tr.y, False)]
+        if self.show_error.get():
+            series.append(("误差 e", COLORS["third"], tr.t, [r-y for r,y in zip(tr.r,tr.y)], True))
         if self.last_config.noise or self.last_config.measurement_tf or self.last_config.measurement_quantum:
             series.insert(1, ("实际反馈（量化/低通后）", COLORS["raw"], tr.t, tr.measured, False))
             if tr.raw_measured:
@@ -1203,6 +1060,10 @@ class App(tk.Tk):
             self.projects.remember(path)
 
     def restore_experiment(self, payload):
+        if self.deployment_panel.poll_job is not None:
+            raise ValueError("实机参数事务仍在进行，请等待回读完成后再切换项目。")
+        if self.debug_panel.receiver and self.debug_panel.receiver.status in ("connecting", "connected"):
+            raise ValueError("请先结束采集连接，以免后续采样覆盖新项目。")
         payload = validate_project(payload)
         context = (payload.get("identification") or {}).get("model_context", "")
         if not isinstance(context, str):
@@ -1220,6 +1081,7 @@ class App(tk.Tk):
         self.reset_menu.entryconfigure("撤销上次恢复", state="disabled")
         self.trace = None
         self._raw_import_health_record = None
+        self.design_panel.invalidate()
         self.capture_health.invalidate("已打开新的实验，请重新选择记录体检。")
         self.frequency_panel.invalidate("实验参数已恢复，请重新分析频域。")
         self._tuning_undo = None

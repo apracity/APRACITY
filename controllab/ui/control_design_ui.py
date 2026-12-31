@@ -86,6 +86,15 @@ class ControlDesignPanel(ttk.Frame):
         self._poll = self.scheduler.after(100, self.poll)
         self.bind("<Destroy>", lambda event: self.shutdown() if event.widget is self else None, add="+")
 
+    def invalidate(self):
+        self.cancel_event.set()
+        self.result = self.scan = self.recommendation = None
+        self.adopt_button.configure(state="disabled")
+        self.table.delete(*self.table.get_children())
+        for plot in (*self.design_plots.values(), self.scan_plot):
+            plot.set_data([])
+        self.note.set("已切换实验，请读取当前对象重新计算。")
+
     def start(self, kind):
         if self.busy:
             self.note.set("已有计算在运行，可取消后重新计算。")
@@ -132,7 +141,9 @@ class ControlDesignPanel(ttk.Frame):
             pass
         else:
             self.busy = False
-            if error:
+            if self.cancel_event.is_set():
+                self.note.set("已取消，未应用此次计算。")
+            elif error:
                 self.note.set("未完成："+error)
             else:
                 try:

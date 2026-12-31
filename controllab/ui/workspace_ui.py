@@ -60,7 +60,8 @@ class WorkspaceActions:
         if not messagebox.askyesno("新建实验", "清空当前工作区？未保存的实验和方案将丢失。",
                                    default="no", parent=self.app):
             return
-        self.app.restore_experiment({"version": 1, "config": asdict(Config())})
+        if not self.app.guarded(lambda: self.app.restore_experiment({"version": 1, "config": asdict(Config())})):
+            return
         self.path = None
         self.title.set("未命名实验")
         self.app.open_time_domain()
@@ -125,6 +126,7 @@ class WorkspaceActions:
         if not app.ensure_trace():
             return False
         app.workspace.compare(app.last_config, keys)
+        app.status.set("正在叠加历史方案：" + "、".join(app.workspace.by_id(k)["name"] for k in keys))
         app.baseline = None
         app.open_time_domain()
         app.draw_simulation()

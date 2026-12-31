@@ -7,6 +7,7 @@ import tempfile
 import time
 from unittest.mock import patch
 import ctypes
+import tkinter as tk
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
@@ -29,7 +30,14 @@ def measure(stage, matrix=False, scale=None):
         draws.append(plot.title)
         return original(plot)
 
-    with tempfile.TemporaryDirectory() as tmp, patch("controllab.app.data_dir", return_value=Path(tmp)), \
+    original_init = tk.Tk.__init__
+
+    def scaled_init(root, *args, **kwargs):
+        original_init(root, *args, **kwargs)
+        if scale:
+            root.tk.call("tk", "scaling", 96 * scale / 7200)
+
+    with patch.object(tk.Tk, "__init__", scaled_init), tempfile.TemporaryDirectory() as tmp, patch("controllab.app.data_dir", return_value=Path(tmp)), \
             patch("controllab.ui.debug_ui.list_ports", return_value=[]), patch.object(Plot, "redraw", redraw):
         start = clock()
         app = App()
@@ -44,7 +52,7 @@ def measure(stage, matrix=False, scale=None):
             results["screen"] = [app.winfo_screenwidth(), app.winfo_screenheight()]
             results["dpi"] = app.winfo_fpixels("1i")
             app.run()
-            for _ in range(3):
+            for _ in range(0 if scale else 3):
                 for page in ("signal", "data", "sim", "review", "help", "debug"):
                     draws.clear()
                     start = clock()
@@ -73,6 +81,10 @@ def measure(stage, matrix=False, scale=None):
                         entry["kd_visible"] = (app.entries["kd"].winfo_rooty()+app.entries["kd"].winfo_height()
                                                <= canvas.winfo_rooty()+canvas.winfo_height())
                         entry["plots"] = [[p.winfo_width(),p.winfo_height()] for p in (app.response_plot, app.control_plot)]
+                    entry["header_fits"] = app.page_subtitle.winfo_reqwidth() <= app.page_subtitle.winfo_width()
+                    if page == "sim":
+                        entry["controls"] = {k: bool(app.entries[k].winfo_viewable())
+                                             for k in ("kp", "ki", "kd")}
                     if w == 1366 and page in ("debug", "sim", "data", "signal", "review", "help"):
                         hwnd = win32gui.GetParent(app.winfo_id())
                         capture = capture_hwnd(hwnd, out / f"{page}.png", pump=app.update, expected_title=app.title())
@@ -92,5 +104,7 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("stage")
     parser.add_argument("--matrix", action="store_true")
+    parser.add_argument("--tk-percent", type=int, choices=(100, 125, 150),
+                        help="simulate Tk font scaling, without changing Windows settings")
     args = parser.parse_args()
-    measure(args.stage, args.matrix)
+    measure(args.stage, args.matrix, args.tk_percent)

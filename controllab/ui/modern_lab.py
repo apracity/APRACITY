@@ -112,6 +112,7 @@ class ModernLab(tk.Toplevel):
         ttk.Button(row, textvariable=self.play_text, command=self.toggle, width=5).pack(side="left")
         ttk.Button(row, text="单步", command=self.step, width=5).pack(side="left", padx=3)
         ttk.Button(row, text="复位", command=self.reset, width=5).pack(side="left")
+        ttk.Button(row, text="恢复参数", command=self.restore_defaults).pack(side="left", padx=4)
         self.slider = ttk.Scale(row, from_=0, variable=self.progress, command=self.seek)
         self.slider.pack(side="left", fill="x", expand=True, padx=(9, 3))
 
@@ -332,6 +333,10 @@ class ModernLab(tk.Toplevel):
     def step(self):
         self.pause()
         self.show(self.index + 1)
+
+    def restore_defaults(self):
+        self.saved_choices[self.model.get()].clear()
+        self.change_model(background=True)
 
     def reset(self):
         self.pause()

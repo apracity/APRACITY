@@ -5,10 +5,47 @@ from tkinter import ttk
 
 from controllab.core.configuration import BOUNDS, Config, MODELS, CONTROLLERS, SIGNALS, OBSERVERS
 from controllab.core.parameter_adjust import adjust_numeric_text
-from controllab.ui.design_theme import PALETTE as COLORS
+from controllab.ui.design_theme import PALETTE as COLORS, FONT
 from controllab.ui.parameter_slider import ParameterSlider, SliderRange
 
-FONT = "Microsoft YaHei UI"
+class PrecisionEntry(ttk.Entry):
+    """Round the unfocused display only. The bound value retains the exact text."""
+    def __init__(self, parent, variable):
+        self.raw = variable
+        self.display = tk.StringVar(parent)
+        self.editing = self.syncing = False
+        super().__init__(parent, textvariable=self.display, width=10, justify="right")
+        self.token = variable.trace_add("write", self.refresh)
+        self.display.trace_add("write", self.commit)
+        self.bind("<FocusIn>", lambda e: self.focus_changed(True))
+        self.bind("<FocusOut>", lambda e: self.focus_changed(False))
+        self.bind("<Destroy>", lambda e: self.raw.trace_remove("write", self.token))
+        self.refresh()
+
+    def refresh(self, *_):
+        text = self.raw.get()
+        if not self.editing:
+            try:
+                text = format(float(text), ".6g")
+            except ValueError:
+                pass
+        if self.display.get() != text:
+            self.syncing = True
+            try:
+                self.display.set(text)
+            finally:
+                self.syncing = False
+
+    def commit(self, *_):
+        if not self.syncing:
+            self.raw.set(self.display.get())
+
+    def focus_changed(self, editing):
+        self.editing = editing
+        self.refresh()
+        if editing:
+            self.selection_range(0, "end")
+
 
 FIELD_STEPS = {"gain":"0.1", "tau":"0.01", "wn":"0.5", "zeta":"0.05", "kp":"0.1", "ki":"0.1",
                "kd":"0.01", "tf":"0.005", "limit":"0.1", "inner_kp":"0.1", "inner_ki":"0.1",
@@ -26,9 +63,10 @@ FIELD_BOUNDS = {
 
 class ControlSettings(ttk.Frame):
     """Own parameter widgets and validate a Config; callers decide when and where to simulate."""
-    def __init__(self, parent, scroll_class, status, on_change, on_run, on_method, auto):
+    def __init__(self, parent, scroll_class, status, on_change, on_run, on_method, auto, toolbar=None):
         super().__init__(parent, style="Card.TFrame")
         self.status, self.on_change, self.on_run, self.on_method = status, on_change, on_run, on_method
+        self.toolbar = toolbar
         self.variables, self.entries, self.combos = {}, {}, {}
         self.field_frames, self.field_labels, self.field_steps = {}, {}, {}
         self.field_adjusters, self.step_entries, self.step_labels, self.sliders = {}, {}, {}, {}
@@ -88,6 +126,14 @@ class ControlSettings(ttk.Frame):
             self.field(advanced,key,label)
         ttk.Checkbutton(experiment,text="参数修改后自动计算",variable=auto).pack(anchor="w",pady=5)
         self.select_group()
+        if toolbar is not None:
+            for key, label in (("duration", "时长/s"), ("dt", "Ts/s")):
+                ttk.Label(toolbar, text=label).pack(side="left", padx=(8,4))
+                entry = PrecisionEntry(toolbar, self.variables[key])
+                entry.configure(width=7)
+                entry.pack(side="left")
+                entry.bind("<KeyRelease>", lambda e: self.on_change())
+                entry.bind("<Return>", lambda e: self.on_run())
 
     def select_group(self):
         for key, pane in self.groups.items():
@@ -110,11 +156,18 @@ class ControlSettings(ttk.Frame):
                 entry.master.pack_forget()
 
     def combo(self, parent, key, label, choices):
-        ttk.Label(parent, text=label, style="Card.TLabel").pack(anchor="w", pady=(7, 4))
-        var = tk.StringVar()
-        self.variables[key] = var
+        var = self.variables[key] = tk.StringVar(self)
+        quick = self.toolbar is not None and key != "observer"
+        if quick:
+            parent = self.toolbar
+        else:
+            ttk.Label(parent, text=label, style="Card.TLabel").pack(anchor="w", pady=(7, 4))
         box = ttk.Combobox(parent, values=list(choices.values()), textvariable=var, state="readonly")
-        box.pack(fill="x", pady=(0, 5))
+        if quick:
+            box.configure(width={"model": 9, "controller": 13, "signal": 5}[key])
+            box.pack(side="left", padx=(0,4))
+        else:
+            box.pack(fill="x", pady=(0,5))
         box.bind("<<ComboboxSelected>>", lambda e: self.selection_changed(key))
         self.combos[key] = box
         return box
@@ -122,7 +175,7 @@ class ControlSettings(ttk.Frame):
     def field(self, parent, key, label):
         frame = ttk.Frame(parent, style="Card.TFrame")
         self.field_frames[key] = frame
-        frame.pack(fill="x", pady=5)
+        frame.pack(fill="x", pady=3)
         caption = ttk.Frame(frame, style="Card.TFrame")
         caption.pack(fill="x", pady=(0, 3))
         name = ttk.Label(caption, text=label, style="Card.TLabel", font=(FONT, 9))
@@ -145,7 +198,12 @@ class ControlSettings(ttk.Frame):
         plus = ttk.Button(editor, text="+", width=2, command=lambda: self.adjust_field(key, 1))
         plus.pack(side="right")
         self.field_adjusters[key] = (minus, plus)
-        entry = ttk.Entry(caption, textvariable=var, width=9, justify="right")
+        entry = PrecisionEntry(caption, var)
+        entry.bind("<Control-BackSpace>", lambda e: self.reset_field(key))
+        name.bind("<Double-Button-1>", lambda e: self.reset_field(key))
+        name.configure(cursor="hand2")
+        name.bind("<Enter>", lambda e: self.status.set(
+            f"{label}   ·   范围 {FIELD_BOUNDS[key][0]:g} ～ {FIELD_BOUNDS[key][1]:g}   ·   双击名称恢复默认值"))
         self.entries[key] = entry
         entry.pack(side="right", padx=(4, 0))
         lower, upper = FIELD_BOUNDS[key]
@@ -163,6 +221,12 @@ class ControlSettings(ttk.Frame):
         entry.bind("<Return>", lambda e: self.on_run())
         entry.bind("<Up>", lambda e: self.step_key(key, 1))
         entry.bind("<Down>", lambda e: self.step_key(key, -1))
+
+    def reset_field(self, key):
+        if str(self.entries[key].cget("state")) != "disabled":
+            self.variables[key].set(str(getattr(Config(), key)))
+            self.on_change()
+        return "break"
 
     def step_key(self, key, direction):
         self.adjust_field(key, direction)
@@ -240,7 +304,7 @@ class ControlSettings(ttk.Frame):
                 pane.pack_forget()
         pid_help = "按偏差调节 P、I、D；b/c 为设定值权重（c=0 对测量值微分，c>0 可产生微分冲击），ε 为积分分离阈值。"
         if self.variables["cascade"].get():
-            pid_help = "串级模式：外环使用 P/I/D 与 b/c/ε（限幅 ±速度），内环保持 PI 调节速度。"
+            pid_help = "两环共用 Ts。外环使用 P/I/D 与 b/c/ε（限幅 ±速度），内环保持 PI 调节速度。"
         if observer_kind != OBSERVERS["off"]:
             pid_help += " 速度估计仅用于 LQR / MPC，当前 PID / 串级会忽略该设置。"
         descriptions = {
