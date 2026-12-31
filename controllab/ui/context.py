@@ -22,13 +22,20 @@ def context(app):
         return key, f"{port}  ·  {baud} Bd  ·  {len(panel.rows):,} 点  ·  {state}"
     if key == "signal":
         lab = app.signal_lab
-        return key, f"{lab.name.get() if lab.dataset else '无数据'}  ·  {lab.algorithm.get()}"
+        data = lab.dataset
+        name = source(data)
+        if data:
+            times = data["t"]
+            if len(times)>1 and times[-1]>times[0]:
+                name += f"  ·  ≈{(len(times)-1)/(times[-1]-times[0]):.4g} Hz"
+        return key, f"{name}  ·  {lab.algorithm.get()}"
     if key == "data":
         panel = app.identification
         model = MODELS.get(panel.result.stats.get("model_kind","first"),"未知模型") if panel.result else "无模型"
+        method = panel.method.get().split("：")[0]
         state = "辨识中" if panel._fit_thread and panel._fit_thread.is_alive() else (
             "已辨识" if panel.result else "待辨识" if panel.dataset else "待导入")
-        return key, f"{source(panel.dataset)}  ·  {panel.method.get()}  ·  {model}  ·  {state}"
+        return key, f"{source(panel.dataset)}  ·  {method}  ·  {model}  ·  {state}"
     if key == "review":
         panel = app.review_panel
         version = "参数已确认" if panel.confirmed.get() else "参数待确认"
@@ -53,7 +60,8 @@ def context(app):
         f = panel.result.f_hz if panel.result and panel.analyzed_config == c else None
         span = f"{f[0]:.4g} – {f[-1]:.4g} Hz" if f is not None and len(f) else "待分析"
         return key, f"{MODELS[c.model]}  ·  频响与极点  ·  {span}"
-    state = "计算中" if app._sim_thread and not app._sim_cancel.is_set() else (
+    active = app._sim_waiting is not None or (app._sim_thread and not app._sim_cancel.is_set())
+    state = "计算中" if active else (
         "已完成" if app.trace and c == app.last_config else "待计算")
     controller = "串级" if c.cascade else c.controller.upper()
     return key, f"{MODELS[c.model]}  ·  {controller}  ·  Ts {c.dt:.6g} s  ·  {state}"

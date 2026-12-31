@@ -16,7 +16,7 @@ from controllab.app import App
 from controllab.ui.plot_widget import Plot
 
 
-def measure(stage, matrix=False, scale=None):
+def measure(stage, matrix=False, scale=None, manual_only=False):
     ctypes.windll.shcore.SetProcessDpiAwareness(1)
     import win32gui
     out = ROOT / "verification" / ("refactor-" + stage)
@@ -68,8 +68,11 @@ def measure(stage, matrix=False, scale=None):
             app.wm_maxsize(4000, 3000)
             for w,h in sizes if matrix else sizes[:1]:
                 app.geometry(f"{w}x{h}+0+0")
-                for page in app.nav_buttons:
-                    app.navigate_page(page)
+                for page in (("sim",) if manual_only else app.nav_buttons):
+                    if page == "sim":
+                        app.open_time_domain()
+                    else:
+                        app.navigate_page(page)
                     app.update()
                     start = clock()
                     while app.host.busy and clock()-start < 5:
@@ -89,7 +92,7 @@ def measure(stage, matrix=False, scale=None):
                     capture = capture_hwnd(hwnd, out / (f"{w}-{page}.png" if matrix else f"{page}.png"), pump=app.update, expected_title=app.title())
                     entry["capture"] = capture.reason_text()
                     results["pages"].append(entry)
-                if w == 1366:
+                if w == 1366 and not manual_only:
                     for name, action in (("analysis",app.open_frequency),("lab",app.open_modern_lab),
                                          ("workspace",app.projects.open),("settings",app.rail_items["settings"].invoke)):
                         before = set(app.winfo_children())
@@ -117,5 +120,6 @@ if __name__ == "__main__":
     parser.add_argument("--matrix", action="store_true")
     parser.add_argument("--tk-percent", type=int, choices=(100, 125, 150),
                         help="simulate Tk font scaling, without changing Windows settings")
+    parser.add_argument("--manual-only", action="store_true")
     args = parser.parse_args()
-    measure(args.stage, args.matrix, args.tk_percent)
+    measure(args.stage, args.matrix, args.tk_percent, args.manual_only)

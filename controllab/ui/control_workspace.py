@@ -1,4 +1,5 @@
 """Layout composition. The App coordinator owns cross-page commands."""
+from functools import cached_property
 import tkinter as tk
 import tkinter.font as tkfont
 from tkinter import ttk
@@ -51,7 +52,7 @@ def build_simulation(app, scroll_class):
 
 
 def _manual(app, bar, scroll_class):
-    quick = ttk.Frame(bar)
+    quick = app.manual_tools = ttk.Frame(bar)
     quick.pack(side="left", fill="x", expand=True, padx=6)
     content = ttk.Frame(app.manual_page)
     content.pack(fill="both", expand=True, pady=(4,0))
@@ -106,12 +107,16 @@ def _charts(app, right):
         value = ttk.Label(card, text="—", style="Value.TLabel",font=(MONO,23,"bold"))
         value.metric_font = tkfont.Font(app, family=MONO, size=15, weight="bold")
         value.configure(font=value.metric_font)
-        value.pack(anchor="w")
+        value.pack(side="left")
+        value.reason = title
+        value.bind("<Enter>", lambda e, v=value: app.status.set(v.reason))
+        value.unit = ttk.Label(card,style="Muted.TLabel")
+        value.unit.pack(side="left", padx=4)
         card.bind("<Configure>", lambda event, v=value, n=name: app.fit_metric(v, n))
         app.metric_values.append((name, value))
-    app.response_plot = Plot(right, "目标与输出", "归一化输出", height=330)
+    app.response_plot = Plot(right, "目标与输出", "归一化输出", height=282)
     app.response_plot.grid(row=1,column=0,sticky="nsew",pady=(0,6))
-    app.control_plot = Plot(right, "控制量", "归一化输入", height=200)
+    app.control_plot = Plot(right, "控制量", "归一化输入", height=228)
     app.control_plot.grid(row=2,column=0,sticky="nsew")
     tools = ttk.Frame(right)
     tools.grid(row=3,column=0,sticky="ew",pady=(6,0))
@@ -151,22 +156,51 @@ def _charts(app, right):
 
 
 def _analysis_pages(app):
-    app.tuning_panel = TuningPanel(app.tuning_page, Plot, COLORS, FONT, app.status,
-                                    app.tuning_source, app.get_config, app.adopt_tuning, app.undo_tuning,
-                                    lambda: app.show_page("data"))
-    app.tuning_panel.pack(fill="both", expand=True)
     app.frequency_page = ttk.Frame(app.control_tabs)
     app.control_tabs.add(app.frequency_page, text="频域分析")
-    app.frequency_panel = FrequencyPanel(app.frequency_page, Plot, COLORS, FONT, app.status,
-                                          app.get_config, app.open_time_domain)
-    app.frequency_panel.pack(fill="both", expand=True)
     app.design_page = ttk.Frame(app.control_tabs)
     app.control_tabs.add(app.design_page, text="补偿与复验")
-    app.design_panel = ControlDesignPanel(app.design_page, Plot, COLORS, FONT, app.get_config, app.adopt_robust_candidate)
-    app.design_panel.pack(fill="both", expand=True)
     app.deployment_page = ttk.Frame(app.control_tabs)
     app.control_tabs.add(app.deployment_page, text="设备调试")
-    app.deployment_panel = DeploymentPanel(app.deployment_page, COLORS, FONT, app.get_config,
-                                            on_verified=app.deployment_verified,
-                                            is_capture_active=lambda: bool(app.debug_panel.receiver and app.debug_panel.receiver.status in ("connecting", "connected")))
-    app.deployment_panel.pack(fill="both", expand=True)
+
+
+class ControlTasks:
+    """Materialize secondary tool panes on first use, including programmatic access."""
+
+    def select_task(self, event):
+        selected = self.control_tabs.index("current")
+        if selected == 0:
+            self.manual_tools.pack(side="left", fill="x", expand=True, padx=6)
+        else:
+            self.manual_tools.pack_forget()
+            getattr(self, ("", "tuning_panel", "frequency_panel", "design_panel", "deployment_panel")[selected])
+        self.update_context()
+
+    @cached_property
+    def tuning_panel(self):
+        panel = TuningPanel(self.tuning_page, Plot, COLORS, FONT, self.status,
+                                        self.tuning_source, self.get_config, self.adopt_tuning, self.undo_tuning,
+                                        lambda: self.show_page("data"))
+        panel.pack(fill="both", expand=True)
+        return panel
+
+    @cached_property
+    def frequency_panel(self):
+        panel = FrequencyPanel(self.frequency_page, Plot, COLORS, FONT, self.status,
+                                              self.get_config, self.open_time_domain)
+        panel.pack(fill="both", expand=True)
+        return panel
+
+    @cached_property
+    def design_panel(self):
+        panel = ControlDesignPanel(self.design_page, Plot, COLORS, FONT, self.get_config, self.adopt_robust_candidate)
+        panel.pack(fill="both", expand=True)
+        return panel
+
+    @cached_property
+    def deployment_panel(self):
+        panel = DeploymentPanel(self.deployment_page, COLORS, FONT, self.get_config,
+                                                on_verified=self.deployment_verified,
+                                                is_capture_active=lambda: bool(self.debug_panel.receiver and self.debug_panel.receiver.status in ("connecting", "connected")))
+        panel.pack(fill="both", expand=True)
+        return panel

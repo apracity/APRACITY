@@ -100,7 +100,10 @@ class Plot(tk.Canvas):
         self._geometry_cache = None
         if self.view_range is not None:
             self.view_range = self._clamp_range(*self.view_range)
-        self.redraw()
+        if self.winfo_width() > 1:
+            self.redraw()
+        else:
+            self._last_draw_size = None
 
     def _data_extent(self):
         nonempty = [xs for _, _, xs, _, _ in self.series if xs]
@@ -274,10 +277,12 @@ class Plot(tk.Canvas):
             py, value = top + (bottom - top) * i / divisions, hi - (hi - lo) * i / divisions
             self.create_line(left, py, right, py, fill=PALETTE["grid"])
             self.create_text(left - 9, py, text=self._axis_text(value, hi - lo), anchor="e", font=(MONO, 9), fill=PALETTE["muted"])
-        for i in range(6):
-            px, value = left + (right - left) * i / 5, xmin + (xmax - xmin) * i / 5
+        tick_width = max(self._legend_font.measure(self._axis_text(v, xmax-xmin)) for v in (xmin,xmax))
+        count = min(5, max(1, (right-left)//(tick_width+24)))
+        for i in range(count+1):
+            px, value = left + (right - left) * i / count, xmin + (xmax - xmin) * i / count
             self.create_line(px, top, px, bottom, fill=PALETTE["grid_minor"])
-            self.create_text(px, bottom + 16, text=self._axis_text(value, xmax - xmin), font=(MONO, 9), fill=PALETTE["muted"])
+            self.create_text(px, bottom + 14, anchor="e" if i == count and tick_width > 40 else "center", text=self._axis_text(value, xmax - xmin), font=(MONO, 9), fill=PALETTE["muted"])
         for x, y, dx, dy in ((left, top, 1, 1), (right, top, -1, 1), (left, bottom, 1, -1), (right, bottom, -1, -1)):
             self.create_line(x + dx * 7, y, x, y, x, y + dy * 7, fill=PALETTE["focus"])
         if lo <= 0 <= hi:
@@ -339,7 +344,6 @@ class Plot(tk.Canvas):
         self.clear_cursor()
         if not self.series or self._selection_start is not None or self._pan_origin is not None or not self._inside(event):
             return
-        left, top, right, bottom, *_ = self.geometry_data()
         x = self._x_value(event.x)
         self.show_cursor(x, event.x)
         if self.peer is not None and self.peer.series:
@@ -384,7 +388,7 @@ class Plot(tk.Canvas):
         if self.series and self._inside(event):
             self.focus_set()
             self._selection_start = event.x
-            self.delete("cursor")
+            self.clear_cursor()
 
     def _select_move(self, event):
         self.delete("selection")
@@ -433,8 +437,10 @@ class Plot(tk.Canvas):
             py, value = top + (bottom - top) * i / 4, hi - (hi - lo) * i / 4
             parts.extend((f'<path d="M {left} {py} H {right}" stroke="{PALETTE["grid"]}"/>',
                           f'<text x="{left-8}" y="{py+4}" text-anchor="end" fill="{PALETTE["muted"]}" font-size="12">{self._axis_text(value, hi-lo)}</text>'))
-        for i in range(6):
-            px, value = left + (right - left) * i / 5, xmin + (xmax - xmin) * i / 5
+        tick_width = max(self._legend_font.measure(self._axis_text(v, xmax-xmin)) for v in (xmin,xmax))
+        count = min(5, max(1, (right-left)//(tick_width+24)))
+        for i in range(count+1):
+            px, value = left + (right - left) * i / count, xmin + (xmax - xmin) * i / count
             parts.append(f'<text x="{px}" y="{bottom+20}" text-anchor="middle" fill="{PALETTE["muted"]}" font-size="12">{self._axis_text(value, xmax-xmin)}</text>')
         entries, _ = self._legend_layout(left, right)
         for x, row, name, color, _ in entries:

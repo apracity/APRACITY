@@ -10,7 +10,6 @@ class WorkspaceViewport(ttk.Frame):
         self._allocated = {}
         self._closed = False
         self.bind("<Configure>", self._viewport_configured, add="+")
-        self.bind_class("WorkspacePage", "<FocusIn>", self._guard_focus)
         self.bind("<Destroy>", self._destroyed, add="+")
 
     @property
@@ -23,7 +22,10 @@ class WorkspaceViewport(ttk.Frame):
         if previous is not None and previous != key:
             # Retain mapped pages at the current size. Avoid a recursive
             # Win32 unmap/map for every child on each round trip.
-            self.pages[key].focus_set()
+            # navigation_focus already filters covered descendants on Tab.
+            focused = self.focus_get()
+            if focused and str(focused).startswith(str(self.pages[previous]) + "."):
+                self.pages[key].focus_set()
         self._place_current()
 
     def navigate(self, label, action):
@@ -35,14 +37,6 @@ class WorkspaceViewport(ttk.Frame):
         self._pending = action
         if not self.busy:
             self._commit_id = self.after_idle(self._commit)
-
-    def _guard_focus(self, event):
-        # Tk traversal can otherwise enter an obscured mapped sibling.
-        if self._closed or self._current is None:
-            return
-        page = self.pages[self._current]
-        if not str(event.widget).startswith(str(page) + ".") and event.widget is not page:
-            page.focus_set()
 
     def _commit(self):
         action, self._pending = self._pending, None
@@ -68,14 +62,6 @@ class WorkspaceViewport(ttk.Frame):
             page.winfo_manager() != "place" or self._allocated.get(self._current) != self._size
         ):
             width, height = self._size
-            if self._current not in self._allocated:
-                children = [page]
-                while children:
-                    child = children.pop()
-                    if child.winfo_toplevel() != self.winfo_toplevel():
-                        continue
-                    child.bindtags(("WorkspacePage", *child.bindtags()))
-                    children.extend(child.winfo_children())
             page.place(x=0, y=0, width=width, height=height)
             self._allocated[self._current] = self._size
         page.tkraise()

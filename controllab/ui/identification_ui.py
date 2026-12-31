@@ -131,6 +131,8 @@ class IdentificationPanel(ttk.Frame):
         self.output_plot.grid(row=0, column=0, sticky="nsew", pady=(0, 10))
         self.input_plot = plot_class(plots, "实际输入 u", "设备定义单位", height=170)
         self.input_plot.grid(row=1, column=0, sticky="nsew")
+        self.input_plot.peer = self.output_plot
+        self.output_plot.peer = self.input_plot
         table_frame = ttk.Frame(comparison)
         table_frame.pack(fill="both", expand=True, pady=(8, 6))
         table_frame.rowconfigure(0, weight=1)

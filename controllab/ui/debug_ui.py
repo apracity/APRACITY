@@ -66,7 +66,7 @@ class DebugPanel(ttk.Frame):
         self.demo_index = 0
         self.demo_y = 0.0
         self.demo_rng = random.Random(20261022)
-        toolbar = ttk.Frame(self, style="Panel.TFrame", padding=14)
+        toolbar = ttk.Frame(self, style="Panel.TFrame", padding=8)
         self.connection_toolbar = toolbar
         toolbar.pack(fill="x", pady=(0, 12))
         row = ttk.Frame(toolbar, style="Card.TFrame")
@@ -85,7 +85,7 @@ class DebugPanel(ttk.Frame):
         self.connection_actions = actions
         self.settings_toggle = ttk.Button(actions, text="端口设置", command=self.toggle_port_settings)
         self.settings_toggle.pack(side="left", padx=(0,8))
-        ttk.Button(actions,text="送入第 2 步",command=lambda:self.publish(navigate=True)).pack(side="right")
+        ttk.Button(actions,text="发送至信号处理",command=lambda:self.publish(navigate=True)).pack(side="right")
         ttk.Combobox(row,textvariable=self.mode_var,values=["CL1 / CRC16","CL2 / 六轴 SI","CSV / 表头"],state="readonly",width=14).pack(side="left",padx=(0,8))
         ttk.Button(actions,text="连接",width=5,style="Accent.TButton",command=self.connect).pack(side="left",padx=(0,8))
         ttk.Button(actions,text="断开",width=5,command=self.disconnect).pack(side="left",padx=(0,8))
@@ -96,7 +96,7 @@ class DebugPanel(ttk.Frame):
         self.wave_options.add_checkbutton(label="同步分析最近 1 万点", variable=self.live_analysis)
         self.wave_options.add_checkbutton(label="冻结波形", variable=self.frozen, command=self.refresh_live)
         view_button.configure(menu=self.wave_options)
-        ttk.Label(toolbar,textvariable=self.connection_note,style="Muted.TLabel",wraplength=1060).pack(fill="x",pady=(10,0))
+        ttk.Label(toolbar,textvariable=self.connection_note,style="Muted.TLabel",wraplength=1000).pack(fill="x",pady=(5,0))
         self.capture_stats_label = ttk.Label(self,textvariable=self.stats_note,foreground=colors["muted"])
         self.capture_stats_label.pack(fill="x",pady=(0,10))
         notebook=CachedNotebook(self)
@@ -144,6 +144,8 @@ class DebugPanel(ttk.Frame):
         self.live_plot.grid(row=2,column=0,sticky="nsew",pady=(0,10))
         self.input_plot=plot_class(monitor,"实际施加输入 u","设备定义单位",height=170)
         self.input_plot.grid(row=3,column=0,sticky="nsew")
+        self.input_plot.peer = self.live_plot
+        self.live_plot.peer = self.input_plot
         self.build_calibration(calibration_panel)
         export_bar=ttk.Frame(packets)
         export_bar.pack(fill="x",pady=10)

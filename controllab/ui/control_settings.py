@@ -8,6 +8,22 @@ from controllab.core.parameter_adjust import adjust_numeric_text
 from controllab.ui.design_theme import PALETTE as COLORS, FONT
 from controllab.ui.parameter_slider import ParameterSlider, SliderRange
 
+class StepButtons(dict):
+    """Create +/- controls only when step editing or an integration requests them."""
+    def __init__(self, editor):
+        super().__init__()
+        self.editor = editor
+
+    def __missing__(self, key):
+        parent = self.editor.sliders[key].master
+        state = self.editor.entries[key].cget("state")
+        buttons = tuple(ttk.Button(parent, text=label, width=2, state=state,
+                                   command=lambda d=delta: self.editor.adjust_field(key, d))
+                        for label, delta in (("−", -1), ("+", 1)))
+        self[key] = buttons
+        return buttons
+
+
 class PrecisionEntry(ttk.Entry):
     """Round the unfocused display only. The bound value retains the exact text."""
     def __init__(self, parent, variable):
@@ -69,7 +85,8 @@ class ControlSettings(ttk.Frame):
         self.toolbar = toolbar
         self.variables, self.entries, self.combos = {}, {}, {}
         self.field_frames, self.field_labels, self.field_steps = {}, {}, {}
-        self.field_adjusters, self.step_entries, self.step_labels, self.sliders = {}, {}, {}, {}
+        self.field_adjusters = StepButtons(self)
+        self.step_entries, self.step_labels, self.sliders = {}, {}, {}
         self.category = tk.StringVar(self, value="调参")
         self.show_steps = tk.BooleanVar(self, value=False)
         nav = ttk.Frame(self, style="Card.TFrame", padding=(10, 7))
@@ -201,11 +218,6 @@ class ControlSettings(ttk.Frame):
         editor.pack(fill="x")
         var = tk.StringVar()
         self.variables[key] = var
-        minus = ttk.Button(editor, text="−", width=2, command=lambda: self.adjust_field(key, -1))
-
-        plus = ttk.Button(editor, text="+", width=2, command=lambda: self.adjust_field(key, 1))
-
-        self.field_adjusters[key] = (minus, plus)
         entry = PrecisionEntry(caption, var)
         entry.bind("<Control-BackSpace>", lambda e: self.reset_field(key))
         name.bind("<Double-Button-1>", lambda e: self.reset_field(key))
@@ -302,7 +314,7 @@ class ControlSettings(ttk.Frame):
             self.entries[key].configure(state="normal" if active else "disabled")
             self.sliders[key].state(["!disabled" if active else "disabled"])
             self.step_entries[key].configure(state="normal" if active else "disabled")
-            for button in self.field_adjusters[key]:
+            for button in self.field_adjusters.get(key, ()):
                 button.configure(state="normal" if active else "disabled")
             self.field_labels[key].configure(foreground=COLORS["ink"] if active else COLORS["disabled"])
         for key, active in enabled.items():

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import copy
+from functools import cached_property
 import json
 import math
 import queue
@@ -16,7 +17,7 @@ from controllab.ui.signal_lab import SignalLab, PARAMETERS
 from controllab.ui.plot_widget import Plot
 from controllab.ui.context import refresh
 from controllab.ui.shell import build_shell
-from controllab.ui.control_workspace import build_simulation
+from controllab.ui.control_workspace import build_simulation, ControlTasks
 from controllab.ui.control_settings import FIELD_STEPS
 from controllab.ui.debug_ui import DebugPanel
 from controllab.ui.identification_ui import IdentificationPanel
@@ -63,7 +64,7 @@ class ScrollPanel(ttk.Frame):
             widget = getattr(widget, "master", None)
 
 
-class App(tk.Tk):
+class App(ControlTasks, tk.Tk):
     def __init__(self):
         super().__init__()
         self.withdraw()
@@ -97,11 +98,6 @@ class App(tk.Tk):
         self.styles()
         build_shell(self)
         build_simulation(self, ScrollPanel)
-        self.signal_lab = SignalLab(self.pages["signal"], Plot, ScrollPanel, COLORS, FONT, self.status,
-                                    on_identify=self.send_identification, on_health=self.inspect_import_mapping)
-        self.signal_lab.pack(fill="both", expand=True)
-        self.identification = IdentificationPanel(self.pages["data"], Plot, COLORS, FONT, self.status, self.apply_identified_model, lambda: self.show_page("signal"), on_tuning=lambda: self.open_auto_tuning(start=True))
-        self.identification.pack(fill="both", expand=True)
         intake = ttk.Frame(self.pages["debug"])
         self.debug_intake = intake
         intake.pack(fill="x", pady=(0, 8))
@@ -109,16 +105,10 @@ class App(tk.Tk):
         ttk.Button(intake, text="采样 / 时序体检", command=self.open_capture_health).pack(side="left", padx=8)
         self.debug_panel = DebugPanel(self.pages["debug"], Plot, COLORS, FONT, self.status, self.receive_recording, get_analysis_target=lambda: self.signal_lab.dataset)
         self.debug_panel.pack(fill="both", expand=True)
-        self.debug_panel.transfer_active = lambda: self.deployment_panel.poll_job is not None
-        self.review_panel = ReviewPanel(self.pages["review"], Plot, COLORS, FONT, self.status,
-                                        lambda: self.signal_lab.dataset, self.import_review_recording,
-                                        lambda: self.show_page("debug"), self.register_deployed_config,
-                                        self.adopt_refinement)
-        self.review_panel.pack(fill="both", expand=True)
+        self.debug_panel.transfer_active = lambda: "deployment_panel" in vars(self) and self.deployment_panel.poll_job is not None
         self.build_health_panels()
-        self.build_usage()
         self.show_page("debug")
-        self.control_tabs.bind("<<NotebookTabChanged>>", lambda e: self.update_context(), add="+")
+        self.control_tabs.bind("<<NotebookTabChanged>>", self.select_task, add="+")
         session = data_dir() / "session.json"
         try:
             config = Config.from_dict(json.loads(session.read_text(encoding="utf-8"))) if session.exists() else Config()
@@ -169,7 +159,9 @@ class App(tk.Tk):
             self.simulation_progress.begin()
         if hasattr(self, "debug_panel"):
             self.debug_panel.page_visible = key == "debug"
-        if hasattr(self, "signal_lab"):
+        if key == "help":
+            self.usage_guide.overview("overview")
+        if key == "signal" or "signal_lab" in vars(self):
             self.signal_lab.fourier_page_visible(key == "signal")
         self.update_context()
         self.host.show(key)
@@ -215,6 +207,8 @@ class App(tk.Tk):
             return False
         for key, value in settings["control"].items():
             self.field_steps[key].set(value)
+        if not settings["signal"]:
+            return True
         self.signal_lab._step_cache.update(settings["signal"])
         for key, value in settings["signal"].get(self.signal_lab.key(), {}).items():
             self.signal_lab.step_values[key].set(value)
@@ -223,31 +217,32 @@ class App(tk.Tk):
     def save_step_preferences(self, path=None):
         path = Path(path) if path is not None else data_dir() / "adjustment_steps.json"
         settings = self.clean_step_preferences({"control": {key: var.get() for key, var in self.field_steps.items()},
-                                                "signal": self.signal_lab._step_cache})
+                                                "signal": self.signal_lab._step_cache if "signal_lab" in vars(self) else {}})
         path.parent.mkdir(exist_ok=True)
         temporary = path.with_name(path.name + ".tmp")
         temporary.write_text(json.dumps(settings, ensure_ascii=False, indent=2), encoding="utf-8")
         temporary.replace(path)
 
-    def build_usage(self):
+    @cached_property
+    def usage_guide(self):
         page = self.pages["help"]
         intro = ttk.Frame(page, style="Panel.TFrame", padding=16)
         intro.pack(fill="x", pady=(0, 14))
-        ttk.Label(intro, text="边操作，边理解结果", style="Card.TLabel", font=(FONT, 14, "bold")).pack(anchor="w")
-        ttk.Label(intro, text="下方卡片会显示当前缺哪一步。点击按钮可直接进入对应操作；按 F1 随时查看当前页用法。",
+        ttk.Label(intro, text="实验引导", style="Card.TLabel", font=(FONT, 14, "bold")).pack(anchor="w")
+        ttk.Label(intro, text="从演示、已有记录或串口开始。按 F1 查看当前工作台的操作说明。",
                   style="Muted.TLabel", wraplength=1040).pack(anchor="w", pady=(6, 10))
         actions = ttk.Frame(intro, style="Card.TFrame")
         actions.pack(fill="x")
         ttk.Button(actions, text="跑一遍数据到调参示例", command=self.run_guided_example, style="Accent.TButton").pack(side="left")
         ttk.Button(actions, text="导入自己的记录", command=lambda: self.guide_action("import_data")).pack(side="left", padx=8)
         ttk.Button(actions, text="使用串口采集", command=lambda: self.show_page("debug")).pack(side="left")
-        self.usage_guide = GuidancePanel(page, COLORS, FONT, self.guide_action, compact=False)
-        self.usage_guide.pack(fill="x", pady=(0, 14))
-        self.usage_guide.overview("overview")
+        guide = GuidancePanel(page, COLORS, FONT, self.guide_action, compact=False)
+        guide.pack(fill="x", pady=(0, 14))
+        guide.overview("overview")
         shortcuts = ttk.Frame(page, style="Panel.TFrame", padding=16)
         shortcuts.pack(fill="x")
         ttk.Label(shortcuts, text="参数调节与调试入口", style="Card.TLabel", font=(FONT, 12, "bold")).pack(anchor="w")
-        ttk.Label(shortcuts, text="滑块用于找大致范围，− / + 按你设置的步进精调。Q / R 的步进按实际系数相加减；奇数窗口用 2、4 等偶数步进。",
+        ttk.Label(shortcuts, text="焦点在数值框时，用 ↑ ↓ 或滚轮微调。双击参数名恢复默认值。在设置中开启步进编辑。",
                   style="Muted.TLabel", wraplength=1040).pack(anchor="w", pady=(6, 12))
         tools = ttk.Frame(shortcuts, style="Card.TFrame")
         tools.pack(fill="x")
@@ -261,6 +256,7 @@ class App(tk.Tk):
                               ("实测诊断与下一轮实验", self.open_review_health)):
             health_menu.add_command(label=label, command=action)
         health_button.configure(menu=health_menu)
+        return guide
 
     def usage_context(self):
         page = getattr(self, "_usage_page", "signal")
@@ -316,9 +312,9 @@ class App(tk.Tk):
 
     def show_usage(self):
         page = getattr(self, "_usage_page", "signal")
+        self.show_page("help")
         self.usage_guide.overview(page)
         self.usage_guide.update_context(page, self.usage_context())
-        self.show_page("help")
 
     def guide_action(self, action):
         if action == "show_frequency":
@@ -470,31 +466,71 @@ class App(tk.Tk):
         return self.modern_lab
 
     def open_time_domain(self):
-        self.show_page("sim")
         self.control_tabs.select(self.manual_page)
+        self.show_page("sim")
+        self.update_context()
 
     def open_frequency(self):
-        self.show_page("sim")
         self.control_tabs.select(self.frequency_page)
+        self.show_page("sim")
+        self.update_context()
 
     def build_health_panels(self):
         self.capture_health_page = ttk.Frame(self.debug_panel.notebook)
         self.debug_panel.notebook.add(self.capture_health_page, text="采样与时序体检")
-        self.capture_health = HealthPanel(self.capture_health_page, Plot, COLORS, FONT, self.status,
+        self.debug_panel.health_tab = self.capture_health_page
+        self.debug_panel.notebook.bind("<<NotebookTabChanged>>", self.toggle_debug_intake, add="+")
+
+        self.debug_panel.notebook.bind("<<NotebookTabChanged>>", self._show_health, add="+")
+
+    def _show_health(self, event):
+        if not self._closed and self.debug_panel.notebook.select() == str(self.capture_health_page):
+            self.capture_health.winfo_exists()
+
+    @cached_property
+    def capture_health(self):
+        panel = HealthPanel(self.capture_health_page, Plot, COLORS, FONT, self.status,
             {"当前采集记录": self.capture_health_source, "当前导入记录": self.imported_health_source,
              "导入前原始映射": lambda: self.health_source(self._raw_import_health_record, self.health_config())}, self.get_config,
             lambda: self.open_capture(), self.open_time_domain, self.open_frequency)
-        self.capture_health.pack(fill="both", expand=True)
-        self.debug_panel.health_tab = self.capture_health_page
-        self.debug_panel.notebook.bind("<<NotebookTabChanged>>", self.toggle_debug_intake, add="+")
-        self.review_health_page = ttk.Frame(self.review_panel.notebook)
-        self.review_panel.notebook.add(self.review_health_page, text="体检与诊断")
-        self.review_health = HealthPanel(self.review_health_page, Plot, COLORS, FONT, self.status,
-            {"本轮复盘记录": self.review_health_source}, lambda: self.review_panel.deployed_config,
-            lambda: self.open_capture(), lambda: self.review_panel.notebook.select(0), self.open_frequency, diagnostics=True)
-        self.review_health.pack(fill="both", expand=True)
-        self.review_panel.health_panel = self.review_health
-        self.review_panel.health_tab = self.review_health_page
+        panel.pack(fill="both", expand=True)
+        return panel
+
+    @cached_property
+    def identification(self):
+        panel = IdentificationPanel(self.pages["data"], Plot, COLORS, FONT, self.status, self.apply_identified_model, lambda: self.show_page("signal"), on_tuning=lambda: self.open_auto_tuning(start=True))
+        panel.pack(fill="both", expand=True)
+        return panel
+
+    @cached_property
+    def signal_lab(self):
+        panel = SignalLab(self.pages["signal"], Plot, ScrollPanel, COLORS, FONT, self.status,
+                                    on_identify=self.send_identification, on_health=self.inspect_import_mapping)
+        panel.pack(fill="both", expand=True)
+        return panel
+
+    @cached_property
+    def review_panel(self):
+        panel = ReviewPanel(self.pages["review"], Plot, COLORS, FONT, self.status,
+                                        lambda: self.signal_lab.dataset, self.import_review_recording,
+                                        lambda: self.show_page("debug"), self.register_deployed_config,
+                                        self.adopt_refinement)
+        panel.pack(fill="both", expand=True)
+        self.review_health_page = ttk.Frame(panel.notebook)
+        panel.notebook.add(self.review_health_page, text="体检与诊断")
+        health = HealthPanel(self.review_health_page, Plot, COLORS, FONT, self.status,
+            {"本轮复盘记录": self.review_health_source}, lambda: panel.deployed_config,
+            lambda: self.open_capture(), lambda: panel.notebook.select(0), self.open_frequency, diagnostics=True)
+        health.pack(fill="both", expand=True)
+        panel.health_panel = health
+        self._review_health = health
+        panel.health_tab = self.review_health_page
+
+        return panel
+
+    @property
+    def review_health(self):
+        return self.review_panel.health_panel
 
     def open_capture(self):
         self.show_page("debug")
@@ -573,7 +609,7 @@ class App(tk.Tk):
         return self.health_source(self.review_panel.record, self.review_panel.deployed_config)
 
     def fit_metric(self, value, name):
-        width = max(50, value.master.winfo_width() - 30)
+        width = max(50, value.master.winfo_width() - 34 - value.unit.winfo_reqwidth())
         font = value.metric_font
         for size in range(15, 7, -1):
             font.configure(size=size)
@@ -643,6 +679,7 @@ class App(tk.Tk):
             request = (generation, config, quiet)
             if self._sim_thread is not None:
                 self._sim_waiting = request
+                self.update_context()
             else:
                 self.start_simulation(request)
             return True
@@ -736,7 +773,8 @@ class App(tk.Tk):
             self._identified_signature = None
             self._model_offset = 0.0
         self.last_config, self.trace = config, trace
-        self.frequency_panel.refresh_config()
+        if "frequency_panel" in vars(self):
+            self.frequency_panel.refresh_config()
         formulas = {"first": "G(s) = K / (τs + 1)", "second": "G(s) = Kωn² / (s² + 2ζωns + ωn²)",
                     "position": "G(s) = K / [s(τs + 1)]", "double": "G(s) = K / s²"}
         self.formula.configure(text=formulas[config.model])
@@ -750,10 +788,11 @@ class App(tk.Tk):
                      ("控制量峰值", m["peak_u"], ""), ("输出饱和占比", m["saturation"], "%")]
         for (name, value), (label, number, unit) in zip(self.metric_values, pairs):
             name.configure(text=label)
-            value.configure(text="—" if number is None else f"{number:.3g}{(' ' + unit) if unit else ''}")
+            value.configure(text="—" if number is None else f"{number:.3g}")
+            value.unit.configure(text=unit if number is not None else "")
             self.fit_metric(value, name)
             reason = "窗口内没有足够数据或未达到指标条件，请查看更多指标。" if number is None else label
-            value.bind("<Enter>", lambda e, t=reason: self.status.set(t))
+            value.reason = reason
         summary = f"{len(trace.t):,} 点"
         if config.signal == "step" and abs(config.target) > 1e-9:
             summary += (f"   RMSE {m['rmse']:.4g}   IAE {m['iae']:.4g} s   峰值 |u| {m['peak_u']:.4g}"
@@ -769,7 +808,7 @@ class App(tk.Tk):
         self.summary.configure(text=summary + ("  "+self.model_context if self.model_context else ""))
         self.update_context()
         if self.current_page == "sim":
-            self.status.set(self.comparison_warning or f"计算完成  /  {MODELS[config.model]}  /  {CONTROLLERS[config.controller]}  /  Ts = {config.dt:g} s")
+            self.status.set(self.comparison_warning or f"计算完成   ·   {len(trace.t):,} 点")
         return True
 
     def draw_simulation(self):
@@ -984,8 +1023,9 @@ class App(tk.Tk):
         self._identified_signature = model_signature(config)
         if processed:
             self.model_context += "  来自处理后的数据，请用原始记录复核。"
-        self.show_page("sim")
         self.control_tabs.select(self.manual_page)
+        self.show_page("sim")
+        self.update_context()
         self.run(background=True)
         return True
 
@@ -1065,7 +1105,7 @@ class App(tk.Tk):
         return False
 
     def restore_experiment(self, payload):
-        if self.deployment_panel.poll_job is not None:
+        if "deployment_panel" in vars(self) and self.deployment_panel.poll_job is not None:
             raise ValueError("实机参数事务仍在进行，请等待回读完成后再切换项目。")
         if self.debug_panel.receiver and self.debug_panel.receiver.status in ("connecting", "connected"):
             raise ValueError("请先结束采集连接，以免后续采样覆盖新项目。")
@@ -1250,7 +1290,7 @@ class App(tk.Tk):
                 setattr(self, name, None)
         for name in ("tuning_panel", "review_panel", "frequency_panel", "design_panel", "deployment_panel", "capture_health",
                      "review_health", "signal_lab", "identification", "debug_panel"):
-            panel = getattr(self, name, None)
+            panel = vars(self).get("_review_health" if name == "review_health" else name)
             if panel is not None:
                 panel.shutdown()
         # Deliver pending ttk theme notifications while their widgets still exist.
@@ -1258,7 +1298,7 @@ class App(tk.Tk):
         super().destroy()
 
     def close(self):
-        if self.deployment_panel.poll_job is not None:
+        if "deployment_panel" in vars(self) and self.deployment_panel.poll_job is not None:
             self.status.set("实机事务尚未结束，请等待回读或在参数下发页取消。")
             return
         if not self.projects.may_leave():
