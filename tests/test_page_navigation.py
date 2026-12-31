@@ -128,6 +128,8 @@ class PageNavigationTests(unittest.TestCase):
 
     def test_header_and_two_nav_buttons_change_before_cached_page_raise(self):
         app, actions = self.app, []
+        app.show_page("signal")
+        app.show_page("debug")
 
         def record(widget, method, label):
             original = getattr(widget, method)
@@ -146,8 +148,7 @@ class PageNavigationTests(unittest.TestCase):
             stack.enter_context(record(app.pages["signal"], "tkraise", "raise_signal"))
             stack.enter_context(record(app.pages["debug"], "place_forget", "unmap_debug"))
             app.show_page("signal")
-        self.assertEqual(actions, ["title", "subtitle", "kicker", "nav_debug", "nav_signal",
-                                   "unmap_debug", "raise_signal"])
+        self.assertEqual(actions, ["nav_debug", "nav_signal", "title", "subtitle", "raise_signal"])
         self.assert_cached_pages("signal")
 
 

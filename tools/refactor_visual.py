@@ -64,7 +64,7 @@ def measure(stage, matrix=False, scale=None):
                     assert app.current_page == page and not app.host.busy
                     results["navigation_ms"].append(round((clock()-start)*1000, 2))
                     results["redraws"].append(len(draws))
-            sizes = [(1366,768), (1536,864), (1920,1080), (2560,1440)]
+            sizes = [(1366,768), (1920,1080), (2560,1440)]
             app.wm_maxsize(4000, 3000)
             for w,h in sizes if matrix else sizes[:1]:
                 app.geometry(f"{w}x{h}+0+0")
@@ -85,11 +85,22 @@ def measure(stage, matrix=False, scale=None):
                     if page == "sim":
                         entry["controls"] = {k: bool(app.entries[k].winfo_viewable())
                                              for k in ("kp", "ki", "kd")}
-                    if w == 1366 and page in ("debug", "sim", "data", "signal", "review", "help"):
-                        hwnd = win32gui.GetParent(app.winfo_id())
-                        capture = capture_hwnd(hwnd, out / f"{page}.png", pump=app.update, expected_title=app.title())
-                        entry["capture"] = capture.reason_text()
+                    hwnd = win32gui.GetParent(app.winfo_id())
+                    capture = capture_hwnd(hwnd, out / (f"{w}-{page}.png" if matrix else f"{page}.png"), pump=app.update, expected_title=app.title())
+                    entry["capture"] = capture.reason_text()
                     results["pages"].append(entry)
+                if w == 1366:
+                    for name, action in (("analysis",app.open_frequency),("lab",app.open_modern_lab),
+                                         ("workspace",app.projects.open),("settings",app.rail_items["settings"].invoke)):
+                        before = set(app.winfo_children())
+                        action()
+                        app.update()
+                        window = next((v for v in app.winfo_children() if v not in before and isinstance(v,tk.Toplevel)),app)
+                        cap = capture_hwnd(win32gui.GetParent(window.winfo_id()),out / f"{name}.png",
+                                           pump=app.update,expected_title=window.title())
+                        results[name] = cap.reason_text()
+                        if window is not app:
+                            window.destroy()
             for mode in ("zoomed", "normal"):
                 app.state(mode)
                 app.update()

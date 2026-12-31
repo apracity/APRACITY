@@ -14,6 +14,7 @@ from controllab.core.control_core import (Config, CONTROLLERS, MODELS, PRESETS, 
                           simulate, SimulationCancelled)
 from controllab.ui.signal_lab import SignalLab, PARAMETERS
 from controllab.ui.plot_widget import Plot
+from controllab.ui.context import refresh
 from controllab.ui.shell import build_shell
 from controllab.ui.control_workspace import build_simulation
 from controllab.ui.control_settings import FIELD_STEPS
@@ -117,6 +118,7 @@ class App(tk.Tk):
         self.build_health_panels()
         self.build_usage()
         self.show_page("debug")
+        self.control_tabs.bind("<<NotebookTabChanged>>", lambda e: self.update_context(), add="+")
         session = data_dir() / "session.json"
         try:
             config = Config.from_dict(json.loads(session.read_text(encoding="utf-8"))) if session.exists() else Config()
@@ -159,6 +161,7 @@ class App(tk.Tk):
         if key != "help":
             self._usage_page = key
         self.current_page = key
+        self.status.set("就绪")
         if previous == "sim":
             self.simulation_progress.finish()
         if key == "sim" and self._sim_thread is not None and not self._sim_cancel.is_set():
@@ -167,12 +170,7 @@ class App(tk.Tk):
             self.debug_panel.page_visible = key == "debug"
         if hasattr(self, "signal_lab"):
             self.signal_lab.fourier_page_visible(key == "signal")
-        self.page_title.configure(text=PAGE_GUIDE[key])
         self.update_context()
-        self.page_kicker.configure(width=14 if key != "sim" else 12)
-        if previous is not None:
-            self.nav_buttons[previous].configure(bg=COLORS["nav"], fg=COLORS["nav_muted"])
-        self.nav_buttons[key].configure(bg=COLORS["accent"], fg=COLORS["ink"])
         self.host.show(key)
 
     @staticmethod
@@ -297,27 +295,15 @@ class App(tk.Tk):
                 "samples": len(debug.rows) if page == "debug" else len(data["t"]) if data is not None else 0}
 
     def update_context(self):
-        try:
-            c = self.get_config()
-            state = "计算中" if self._sim_thread and not self._sim_cancel.is_set() else (
-                "已完成" if self.trace and c == self.last_config else "待计算")
-            controller = "串级" if c.cascade else c.controller.upper()
-            text = f"{MODELS[c.model]}   /   {controller}   /   Ts {c.dt:.6g} s   ·   {state}"
-        except (ValueError, OverflowError):
-            text = "参数待检查"
-        self.page_subtitle.configure(text=text)
+        refresh(self)
 
     def poll_usage(self):
         if self._closed:
             return
+        self.update_context()
         receiver = self.debug_panel.receiver
         state = {"connected":"已连接", "connecting":"连接中"}.get(getattr(receiver, "status", ""), "未连接")
-        source = self.signal_lab.dataset
-        name = str(source["name"])[:14] if source else "无数据"
-        mode = "实机参数" if (self.current_page == "sim" and
-                              self.control_tabs.select() == str(self.deployment_page)) else (
-            "本地仿真" if self.current_page == "sim" else name)
-        text = f"{mode}  ·  串口{state}"
+        text = "" if self.current_page in ("help","debug") else f"串口{state}"
         if text != self.device_state.get():
             self.device_state.set(text)
         if self.current_page == "help":
@@ -670,8 +656,8 @@ class App(tk.Tk):
     def start_simulation(self, request):
         generation, config, quiet = request
         cancel = self._sim_cancel = threading.Event()
-        self.status.set("正在计算 " + CONTROLLERS[config.controller] + "…")
         if self.current_page == "sim":
+            self.status.set("正在计算 " + CONTROLLERS[config.controller] + "…")
             self.simulation_progress.begin()
         def work():
             try:
@@ -776,7 +762,8 @@ class App(tk.Tk):
             summary += "   设计未补偿额外时延"
         self.summary.configure(text=summary + ("  "+self.model_context if self.model_context else ""))
         self.update_context()
-        self.status.set(self.comparison_warning or f"计算完成  /  {MODELS[config.model]}  /  {CONTROLLERS[config.controller]}  /  Ts = {config.dt:g} s")
+        if self.current_page == "sim":
+            self.status.set(self.comparison_warning or f"计算完成  /  {MODELS[config.model]}  /  {CONTROLLERS[config.controller]}  /  Ts = {config.dt:g} s")
         return True
 
     def draw_simulation(self):

@@ -10,6 +10,7 @@ class WorkspaceViewport(ttk.Frame):
         self._allocated = {}
         self._closed = False
         self.bind("<Configure>", self._viewport_configured, add="+")
+        self.bind_class("WorkspacePage", "<FocusIn>", self._guard_focus)
         self.bind("<Destroy>", self._destroyed, add="+")
 
     @property
@@ -20,7 +21,9 @@ class WorkspaceViewport(ttk.Frame):
         self._cancel_pending()
         previous, self._current = self._current, key
         if previous is not None and previous != key:
-            self.pages[previous].place_forget()
+            # Retain mapped pages at the current size. Avoid a recursive
+            # Win32 unmap/map for every child on each round trip.
+            self.pages[key].focus_set()
         self._place_current()
 
     def navigate(self, label, action):
@@ -33,6 +36,14 @@ class WorkspaceViewport(ttk.Frame):
         if not self.busy:
             self._commit_id = self.after_idle(self._commit)
 
+    def _guard_focus(self, event):
+        # Tk traversal can otherwise enter an obscured mapped sibling.
+        if self._closed or self._current is None:
+            return
+        page = self.pages[self._current]
+        if not str(event.widget).startswith(str(page) + ".") and event.widget is not page:
+            page.focus_set()
+
     def _commit(self):
         action, self._pending = self._pending, None
         self._commit_id = None
@@ -43,6 +54,9 @@ class WorkspaceViewport(ttk.Frame):
         size = event.width, event.height
         if self._closed or min(size) <= 1 or size == self._size:
             return
+        for name, page in self.pages.items():
+            if name != self._current and page.winfo_manager():
+                page.place_forget()
         self._size = size
         self._place_current()
 
@@ -54,6 +68,14 @@ class WorkspaceViewport(ttk.Frame):
             page.winfo_manager() != "place" or self._allocated.get(self._current) != self._size
         ):
             width, height = self._size
+            if self._current not in self._allocated:
+                children = [page]
+                while children:
+                    child = children.pop()
+                    if child.winfo_toplevel() != self.winfo_toplevel():
+                        continue
+                    child.bindtags(("WorkspacePage", *child.bindtags()))
+                    children.extend(child.winfo_children())
             page.place(x=0, y=0, width=width, height=height)
             self._allocated[self._current] = self._size
         page.tkraise()
