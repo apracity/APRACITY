@@ -51,6 +51,8 @@ class WorkspaceActions:
         menu.add_separator()
         menu.add_command(label="保存当前数据集…", command=self.save_data)
         menu.add_command(label="资源与历史对比…", command=self.open)
+        from controllab.diagram.workbench import open_diagram
+        menu.add_command(label="控制框图工作台…",command=lambda:open_diagram(self.app))
         menu.add_command(label="运行开环辨识示例", command=self.app.run_guided_example)
         for i, path in enumerate(self.recent):
             if i == 0:

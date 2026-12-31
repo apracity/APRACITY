@@ -41,7 +41,7 @@ class Editor(tk.Toplevel):
         self.recent_menu.configure(postcommand=self.recent_files)
         self.file.add_cascade(label="最近文件",menu=self.recent_menu)
         self.button("撤销",self.undo)
-        self.button("重做",lambda:self.undo(True))
+        self.edit.add_command(label="重做    Ctrl+Y",command=lambda:self.undo(True))
         self.button("适应",lambda:self.board.fit())
         ttk.Label(self.bar,textvariable=self.zoom_label,width=5).pack(side="left",padx=5)
         tk.Label(self,textvariable=self.note,anchor="w",padx=10,pady=5,bg=P["nav"],fg=P["card"],font=(FONT,9)).pack(side="bottom",fill="x")
@@ -90,9 +90,13 @@ class Editor(tk.Toplevel):
     def library(self):
         ttk.Label(self.palette,text="模块库",font=(FONT,11,"bold")).pack(anchor="w")
         search=tk.StringVar(self)
+        ttk.Label(self.palette,text="搜索名称或英文类型",foreground=P["muted"],font=(FONT,8)).pack(anchor="w")
         ttk.Entry(self.palette,textvariable=search,width=14).pack(fill="x",pady=6)
         tree=self.tree=ttk.Treeview(self.palette,show="tree",selectmode="browse")
         tree.column("#0",width=145,minwidth=80)
+        scroll=ttk.Scrollbar(self.palette,command=tree.yview)
+        tree.configure(yscrollcommand=scroll.set)
+        scroll.pack(side="right",fill="y")
         tree.pack(fill="both",expand=True)
         def populate(*_):
             tree.delete(*tree.get_children())

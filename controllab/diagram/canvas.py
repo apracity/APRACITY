@@ -36,6 +36,10 @@ def route(m,w):
     a,b=m.blocks[w.src],m.blocks[w.dst]
     x,y=port(a,w.out,1)
     u,v=port(b,w.port,0)
+    if u-x>W+70:
+        # Carry long feed-forward branches above intervening blocks.
+        lane=w.bend if w.bend is not None else min(t.y for t in m.blocks.values())-30-19*w.port
+        return [(x,y),(x+16,y),(x+16,lane),(u-16,lane),(u-16,v),(u,v)]
     if u>x+26:
         h=w.bend if w.bend is not None else (x+u)/2
         return [(x,y),(h,y),(h,v),(u,v)]
@@ -133,7 +137,7 @@ class Board(tk.Canvas):
             tag="line:"+str(i)
             self.create_line(*pts,width=3 if chosen else 2,fill=color,arrow="last",tags=tag)
             x,y=pts[0]
-            if wire.name:
+            if wire.name and (chosen or (s>1 and len(pts)==4)):
                 self.create_text(x+8,y-10,text=wire.name[:18],anchor="w",fill=color,font=(FONT,-11),tags=tag)
             if (wire.src,wire.out) in used:
                 self.create_oval(x+6,y-4,x+14,y+4,fill=color,outline="",tags=tag)
@@ -146,10 +150,10 @@ class Board(tk.Canvas):
             edge=P["third"] if self.error==key else P["ink"] if active else "#87948e"
             self.create_rectangle(x,y,u,v,fill="white",outline=edge,width=2 if active else 1,tags=tag)
             self.create_rectangle(x+1,y+1,x+5*s,y+height(block)*s-1,fill=P["accent"] if active else P["blue"],outline="",tags=tag)
-            if s>.34:
-                self.create_text((x+u)/2,y+22*s,text=block.name[:9],fill=P["ink"],font=(FONT,-int(13*s),"bold"),tags=tag)
+            if s>.43:
+                self.create_text((x+u)/2,y+22*s,text=block.name[:9],fill=P["ink"],font=(FONT,-max(11,int(15*s)),"bold"),tags=tag)
                 text=caption(block)
-                self.create_text((x+u)/2,y+50*s,text=text[:18],fill=P["blue"],font=(MONO,-int(11*s)),tags=tag)
+                self.create_text((x+u)/2,y+50*s,text=text[:min(18,int(20*s+4))],fill=P["blue"],font=(MONO,-max(9,int(12*s))),tags=tag)
             for out,ports in enumerate((block.inputs,block.outputs)):
                 for j,label in enumerate(ports):
                     px,py=self.screen(*port(block,j,out))

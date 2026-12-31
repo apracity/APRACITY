@@ -10,6 +10,7 @@ from controllab.ui.plot_widget import Plot
 from controllab.ui.design_theme import PALETTE as P
 from .domain import Diagram
 from .editor import Editor
+from .integration import Integration
 from .engine import Engine
 from .examples import LESSONS,example
 
@@ -21,7 +22,7 @@ def compute(model,engine,pause,cancel,single):
     return engine
 
 
-class Workbench(Editor):
+class Workbench(Integration,Editor):
     def __init__(self,app,folder=None):
         super().__init__(app,folder)
         self.pool=ThreadPoolExecutor(max_workers=1)
@@ -60,6 +61,9 @@ class Workbench(Editor):
         ttk.Checkbutton(side,text="叠加上次结果",variable=self.compare,command=self.plot).pack(side="bottom")
         self.channels=tk.Listbox(side,width=18,selectmode="multiple",exportselection=False,bd=0,
                                 selectbackground=P["nav"],selectforeground=P["accent"],activestyle="none")
+        scroll=ttk.Scrollbar(side,command=self.channels.yview)
+        self.channels.configure(yscrollcommand=scroll.set)
+        scroll.pack(side="right",fill="y")
         self.channels.pack(fill="both",expand=True)
         self.channels.bind("<<ListboxSelect>>",self.channel_change)
         self.chart=Plot(self.bottom,"仿真输出","",height=170)
@@ -67,6 +71,7 @@ class Workbench(Editor):
         self.chart.bind("<Shift-Button-1>",self.cursor)
         self.marks=[]
         self.keys=[]
+        self.setup_transfer()
         self.lesson(0)
         if self.recovery.exists() and messagebox.askyesno("恢复","发现异常退出前的框图，是否恢复？",parent=self):
             try:
@@ -144,6 +149,8 @@ class Workbench(Editor):
             current=None
         self.result=None
         self.running=True
+        self.chart.set_data([])
+        self.channels.delete(0,"end")
         self.note.set("计算中 · "+self.m.solver)
         job=self.pool.submit(compute,copy.deepcopy(self.m),current,self.pause,token,single)
         def poll():
@@ -205,6 +212,15 @@ class Workbench(Editor):
             if self.compare.get() and self.previous and key in self.previous.data:
                 series.append(("旧 "+self.labels[key],color,self.previous.time,self.previous.data[key],True))
         self.chart.set_data(series)
+        if series and len(e.time)>1:
+            y=series[0][3]
+            j=int(np.argmax(y))
+            x0,x1=self.chart.visible_x_range()
+            l,t,r,b,lo,hi,_=self.chart.geometry_data()
+            if x0<=e.time[j]<=x1 and x1>x0:
+                x=l+(e.time[j]-x0)*(r-l)/(x1-x0)
+                py=b-(y[j]-lo)*(b-t)/(hi-lo)
+                self.chart.create_oval(x-4,py-4,x+4,py+4,fill=P["accent"],outline=P["ink"],tags="marker")
         state="完成" if e.index>e.steps else "暂停"
         text=f"{state}  {e.time[-1]:.5g} s · {len(e.time)} 点"
         if series:
