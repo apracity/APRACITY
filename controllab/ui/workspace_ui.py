@@ -21,6 +21,7 @@ class WorkspaceActions:
     def __init__(self, app, preferences):
         self.app = app
         self.path = None
+        self.unsaved = False
         self.preferences = preferences / "recent_projects.json"
         self.title = tk.StringVar(app, "未命名实验")
         try:
@@ -30,6 +31,7 @@ class WorkspaceActions:
             self.recent = []
 
     def remember(self, path):
+        self.unsaved = False
         self.path = Path(path)
         self.title.set(self.path.name.removesuffix(".clab.json"))
         self.recent = [str(path), *[p for p in self.recent if p != str(path)]][:6]
@@ -56,18 +58,31 @@ class WorkspaceActions:
             menu.add_command(label=f"{i+1}  {Path(path).name}  ·  {Path(path).parent}",
                              command=lambda p=path: self.load(p))
 
+    def may_leave(self) -> bool:
+        if not self.unsaved:
+            return True
+        answer = messagebox.askyesnocancel(
+            "尚有未写盘的工作空间记录", "保存新加入的数据集和仿真方案后再继续？",
+            detail="选择“否”将放弃未保存的记录。", default="cancel", parent=self.app)
+        if answer is None:
+            return False
+        return self.app.save_experiment() if answer else True
+
     def new(self):
+        if not self.may_leave():
+            return
         if not messagebox.askyesno("新建实验", "清空当前工作区？未保存的实验和方案将丢失。",
                                    default="no", parent=self.app):
             return
         if not self.app.guarded(lambda: self.app.restore_experiment({"version": 1, "config": asdict(Config())})):
             return
         self.path = None
+        self.unsaved = False
         self.title.set("未命名实验")
         self.app.open_time_domain()
 
     def load(self, path):
-        if self.app.guarded(lambda: self.app.restore_experiment(load_project(path))):
+        if self.may_leave() and self.app.guarded(lambda: self.app.restore_experiment(load_project(path))):
             self.app.status.set("项目已恢复，辨识结果请重新验证。")
             self.remember(path)
 
@@ -80,6 +95,7 @@ class WorkspaceActions:
                                           initialvalue=f"方案 {len(app.workspace.records)+1}")
         if name and app.ensure_trace() and app.guarded(lambda: app.workspace.save_run(
                 name, app.last_config, app.trace, app.model_context, app._model_offset)):
+            self.unsaved = True
             app.status.set("方案已加入工作空间，按 Ctrl+S 保存整个实验。")
 
     def save_data(self, name=None):
@@ -92,6 +108,7 @@ class WorkspaceActions:
                                           initialvalue=lab.dataset["name"][:120])
         if name and lab.apply() and app.guarded(lambda: app.workspace.save_dataset(
                 name, lab.dataset, lab.key(), lab.current_params(), lab.result.processed)):
+            self.unsaved = True
             app.status.set("已保留原始数据、处理结果与滤波参数。按 Ctrl+S 保存实验。")
 
     def restore(self, item, part=None):
@@ -120,6 +137,7 @@ class WorkspaceActions:
             app.run(background=True)
         else:
             app.apply_simulation(config, Trace(**item["trace"]))
+            app.status.set("已恢复历史快照，未写入设备。" + app.comparison_warning)
 
     def compare(self, keys):
         app = self.app

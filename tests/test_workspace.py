@@ -48,6 +48,16 @@ class WorkspaceTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 validate_project(payload)
 
+    def test_exclusive_project_save_preserves_existing_file(self):
+        with TemporaryDirectory() as folder:
+            path = Path(folder)/"first.clab.json"
+            save_project(path, self.payload, replace_existing=False)
+            original = path.read_bytes()
+            with self.assertRaises(FileExistsError):
+                save_project(path, {"version": 1, "config": {}}, replace_existing=False)
+            self.assertEqual(path.read_bytes(), original)
+            self.assertEqual(list(path.parent.iterdir()), [path])
+
     def test_fair_conditions_and_controller_reuse(self):
         model = replace(self.c, model="second", kp=9)
         self.w.compare(model, self.keys)

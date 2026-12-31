@@ -10,7 +10,6 @@ from unittest.mock import patch
 from controllab.app import App
 from controllab.core.control_core import Config
 from controllab.core.data_analysis import ALGORITHMS
-from controllab.io.experiment_state import save_project
 from tests.test_model_validation import physical_record
 
 
@@ -115,7 +114,9 @@ class DesktopFlows(unittest.TestCase):
         app.projects.save_run("二阶")
         app.pin_baseline()
         path = self.folder / "roundtrip.clab.json"
-        save_project(path, app.project_payload())
+        with patch("tkinter.filedialog.asksaveasfilename", return_value=str(path)):
+            self.assertTrue(app.save_experiment())
+        self.assertFalse(app.projects.unsaved)
         app.editor.reset_field("kp")
         self.assertEqual(app.get_config().kp, Config().kp)
         app.projects.load(path)
@@ -127,6 +128,28 @@ class DesktopFlows(unittest.TestCase):
         app.run()
         self.assertEqual(len(app.response_plot.series), 2)
         self.assertIn("暂停", app.comparison_warning)
+
+    def test_d_unsaved_history_cancel_and_save_failure_keep_project(self):
+        app = self.app
+        app.set_config(Config())
+        app.run()
+        app.projects.save_run("未写盘快照")
+        self.assertTrue(app.projects.unsaved)
+        current = app.workspace
+        with patch("tkinter.messagebox.askyesnocancel", return_value=None):
+            app.projects.load(self.folder/"missing.clab.json")
+            app.close()
+        self.assertIs(app.workspace, current)
+        self.assertFalse(app._closed)
+        with patch("tkinter.messagebox.askyesnocancel", return_value=True), \
+                patch("tkinter.filedialog.asksaveasfilename", return_value=""):
+            self.assertFalse(app.projects.may_leave())
+        self.assertTrue(app.projects.unsaved)
+        app.projects.open()
+        app.update()
+        history = app.grab_current()
+        self.assertIn("工作空间", history.title())
+        history.destroy()
 
     def test_e_teaching_edit_compute_and_reset(self):
         lab = self.app.open_modern_lab()

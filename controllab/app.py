@@ -10,8 +10,8 @@ from dataclasses import asdict
 from pathlib import Path
 from tkinter import filedialog, messagebox, ttk
 
-from controllab.core.control_core import (Config, CONTROLLERS, MODELS, OBSERVERS, PRESETS, SIGNALS, Trace, csv_text, export_c,
-                          metrics, simulate, SimulationCancelled)
+from controllab.core.control_core import (Config, CONTROLLERS, MODELS, PRESETS, Trace, csv_text, export_c,
+                          simulate, SimulationCancelled)
 from controllab.ui.signal_lab import SignalLab, PARAMETERS
 from controllab.ui.plot_widget import Plot
 from controllab.ui.shell import build_shell
@@ -19,7 +19,7 @@ from controllab.ui.control_workspace import build_simulation
 from controllab.ui.control_settings import FIELD_STEPS
 from controllab.ui.debug_ui import DebugPanel
 from controllab.ui.identification_ui import IdentificationPanel
-from controllab.io.experiment_state import load_project, save_project, validate_project
+from controllab.io.experiment_state import save_project, validate_project
 from controllab.core.data_analysis import ALGORITHMS, process_signal
 from controllab.ui.design_theme import PALETTE, FONT, EDIT_DELAY_MS, apply_styles
 from controllab.core.parameter_adjust import validate_numeric_step
@@ -1053,11 +1053,18 @@ class App(tk.Tk):
                 "review": self.review_panel.state_payload(),
                 **({"workspace": asdict(self.workspace)} if self.workspace.records else {})}
 
-    def save_experiment(self):
+    def save_experiment(self) -> bool:
         path = filedialog.asksaveasfilename(parent=self, defaultextension=".clab.json", initialfile="experiment-copy.clab.json", filetypes=[("完整实验", "*.clab.json"), ("JSON", "*.json")])
-        if path and self.guarded(lambda: save_project(path, self.project_payload())):
+        if not path:
+            return False
+        if Path(path).exists():
+            messagebox.showwarning("保留原实验", "请选择尚未使用的文件名，原文件已保留。", parent=self)
+            return False
+        if self.guarded(lambda: save_project(path, self.project_payload(), replace_existing=False)):
             self.status.set("已保存实验、数据与方案历史。")
             self.projects.remember(path)
+            return True
+        return False
 
     def restore_experiment(self, payload):
         if self.deployment_panel.poll_job is not None:
@@ -1253,6 +1260,11 @@ class App(tk.Tk):
         super().destroy()
 
     def close(self):
+        if self.deployment_panel.poll_job is not None:
+            self.status.set("实机事务尚未结束，请等待回读或在参数下发页取消。")
+            return
+        if not self.projects.may_leave():
+            return
         try:
             self.save_step_preferences()
             data = data_dir()

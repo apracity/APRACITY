@@ -24,7 +24,7 @@ from scipy.optimize import least_squares
 from scipy.signal import lfilter
 
 from controllab.core.control_core import Config, MODELS, SimulationCancelled, advance, metrics, simulate
-from controllab.core.model_identification import IdentificationResult, _data, _sampling, _scores
+from controllab.core.identification_data import IdentificationResult, _data, _sampling, _scores
 
 
 AUTO_MAX_SAMPLES = 5000

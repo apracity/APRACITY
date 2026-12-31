@@ -310,7 +310,7 @@ def _review(value):
             "initial_rate": None if rate is None else _number(rate, "复盘初始变化率"), "confirmed": confirmed, "goal": goal}
 
 
-def save_project(path, payload):
+def save_project(path, payload, *, replace_existing: bool = True):
     """验证和序列化成功后，使用同目录临时文件原子替换目标文件。"""
     normalized = validate_project(payload)
     encoded = json.dumps(normalized, ensure_ascii=False, indent=2, allow_nan=False).encode("utf-8")
@@ -324,8 +324,16 @@ def save_project(path, payload):
             stream.write(encoded)
             stream.flush()
             os.fsync(stream.fileno())
-        os.replace(temporary, target)
-        temporary = None
+        if replace_existing:
+            os.replace(temporary, target)
+            temporary = None
+        elif os.name == "nt":
+            # Windows rename refuses an existing destination, including races
+            # after the Save As dialog was closed.
+            os.rename(temporary, target)
+            temporary = None
+        else:
+            os.link(temporary, target)
     finally:
         if temporary is not None:
             try:

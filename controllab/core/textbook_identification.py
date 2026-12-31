@@ -8,7 +8,7 @@ import numpy as np
 from scipy.signal import find_peaks, step
 
 from controllab.core.control_core import advance, open_loop_step_levels, step_crossing
-from controllab.core.model_identification import IdentificationResult, _data, _sampling, _scores
+from controllab.core.identification_data import IdentificationResult, _data, _sampling, _scores
 from controllab.core.model_selection import _Budget, _BudgetExceeded, _recommend, replay_model
 
 
