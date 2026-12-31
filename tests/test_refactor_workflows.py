@@ -58,12 +58,16 @@ class DesktopFlows(unittest.TestCase):
         for kp in (1.25, 1.75):
             app.variables["kp"].set(str(kp))
             self.assertTrue(app.run())
-            app.projects.save_run(f"Kp {kp}")
+            app.projects.save_run(f"同一工况测试方案 / PID  /  Kp = {kp}")
             ids.append(app.workspace.records[-1]["id"])
         app.variables["kp"].set("2")
         app.run()
         self.assertTrue(app.projects.compare(ids))
         self.assertEqual(len(app.response_plot.series), 4)
+        labels = [series[0] for series in app.response_plot.series[-2:]]
+        self.assertEqual(len(set(labels)), 2)
+        self.assertTrue(labels[0].endswith("1.25"))
+        self.assertTrue(labels[1].endswith("1.75"))
         app.projects.restore(app.workspace.by_id(ids[0]))
         self.assertEqual(app.get_config().kp, 1.25)
         self.assertAlmostEqual(app._model_offset, .35)

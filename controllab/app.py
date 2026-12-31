@@ -807,11 +807,16 @@ class App(tk.Tk):
             except ValueError as exc:
                 self.comparison_warning = str(exc)
             else:
-                for key, color in zip(self.workspace.selected, ("purple", "compare", "third")):
+                for number, key in enumerate(self.workspace.selected, start=1):
+                    color = ("purple", "compare", "third")[number-1]
                     item = self.workspace.by_id(key)
                     saved = item["trace"]
-                    series.append((item["name"][:12], COLORS[color], saved["t"], saved["y"], True))
-                    controls.append((item["name"][:12], COLORS[color], saved["t"], saved["u"], True))
+                    name = " ".join(item["name"].split())
+                    if len(name) > 16:
+                        name = name[:7] + "…" + name[-8:]
+                    label = f"{number} · {name}"
+                    series.append((label, COLORS[color], saved["t"], saved["y"], True))
+                    controls.append((label, COLORS[color], saved["t"], saved["u"], True))
         self.response_plot.set_data(series)
         self.control_plot.set_data(controls)
 

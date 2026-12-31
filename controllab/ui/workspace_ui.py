@@ -185,9 +185,14 @@ class WorkspaceActions:
                          datetime.fromisoformat(item["created"]).astimezone().strftime("%Y-%m-%d %H:%M"), state))
         buttons = ttk.Frame(pane)
         buttons.pack(fill="x")
-        detail = tk.Text(pane, height=10, wrap="word", relief="flat", padx=8, pady=8,
+        detail_frame = ttk.Frame(pane)
+        detail_frame.pack(fill="both", expand=True, pady=(8,0))
+        detail = tk.Text(detail_frame, height=10, wrap="word", relief="flat", padx=8, pady=8,
                          bg=PALETTE["card"], fg=PALETTE["ink"], font=("Microsoft YaHei UI", 10))
-        detail.pack(fill="both", expand=True, pady=(8,0))
+        detail_scroll = ttk.Scrollbar(detail_frame, command=detail.yview)
+        detail.configure(yscrollcommand=detail_scroll.set)
+        detail_scroll.pack(side="right", fill="y")
+        detail.pack(side="left", fill="both", expand=True)
 
         def describe(event=None):
             lines = []
