@@ -61,7 +61,7 @@ import numpy as np
 from scipy.linalg import solve_discrete_are
 
 from controllab.core.advanced_control import LQRController, state_matrices
-from controllab.core.control_core import Config
+from controllab.core.configuration import Config
 
 
 _MIN_POLE = 1e-6

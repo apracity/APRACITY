@@ -3,7 +3,7 @@ from dataclasses import asdict
 import tkinter as tk
 from tkinter import ttk
 
-from controllab.core.control_core import Config, MODELS, CONTROLLERS, SIGNALS, OBSERVERS
+from controllab.core.configuration import BOUNDS, Config, MODELS, CONTROLLERS, SIGNALS, OBSERVERS
 from controllab.core.parameter_adjust import adjust_numeric_text
 from controllab.ui.design_theme import PALETTE as COLORS
 from controllab.ui.parameter_slider import ParameterSlider, SliderRange
@@ -17,14 +17,11 @@ FIELD_STEPS = {"gain":"0.1", "tau":"0.01", "wn":"0.5", "zeta":"0.05", "kp":"0.1"
                "target":"0.1", "frequency":"0.1", "dt":"0.001", "duration":"0.5", "delay":"0.01", "noise":"0.01",
                "disturbance":"0.1", "disturb_at":"0.1", "b":"0.05", "c":"0.05", "integral_separation":"0.1",
                "measurement_tf":"0.005", "measurement_quantum":"0.001"}
-FIELD_BOUNDS = {"gain":(.001,100),"tau":(.0001,100),"wn":(.01,100),"zeta":(0,5),"dt":(.0001,.2),
-                "duration":(.1,120),"tf":(0,10),"frequency":(.01,100),"limit":(.001,10000),"noise":(0,100),
-                "delay":(0,10),"rate_limit":(.001,10000),"disturb_at":(0,120),"qy":(.001,10000),"qv":(0,10000),
-                "effort":(.0001,10000),"smoothness":(0,10000),"horizon":(2,60),"target":(-10000,10000),
-                "observer_pole_factor":(1.5,8),"observer_q":(1e-9,1),"observer_r":(1e-9,1e6),
-                "disturbance":(-10000,10000),"kp":(0,10000),"ki":(0,10000),"kd":(0,10000),
-                "inner_kp":(0,10000),"inner_ki":(0,10000),"b":(0,1),"c":(0,1),
-                "integral_separation":(0,1e6), "measurement_tf":(0,10), "measurement_quantum":(0,10000)}
+FIELD_BOUNDS = {
+    **BOUNDS, "horizon": (2, 60), "target": (-10000, 10000), "disturbance": (-10000, 10000),
+    "observer_pole_factor": (1.5, 8), "observer_q": (1e-9, 1), "observer_r": (1e-9, 1e6),
+    **{key: (0, 10000) for key in ("kp", "ki", "kd", "inner_kp", "inner_ki")},
+}
 
 
 class ControlSettings(ttk.Frame):

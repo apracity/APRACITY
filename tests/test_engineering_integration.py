@@ -112,7 +112,12 @@ class EngineeringIntegrationTests(unittest.TestCase):
         self.assertFalse(panel.start())
         self.assertFalse(fake.opened)
         panel.is_capture_active = lambda: False
-        self.assertTrue(panel.start())
+        with patch("tkinter.messagebox.askyesno", return_value=False) as confirm:
+            self.assertFalse(panel.start())
+            self.assertEqual(confirm.call_args.kwargs["default"], "no")
+            self.assertFalse(fake.opened)
+        with patch("tkinter.messagebox.askyesno", return_value=True):
+            self.assertTrue(panel.start())
         config.kp = 7  # Worker must retain the original sending snapshot.
         deadline = time.monotonic()+3
         while not callbacks and time.monotonic() < deadline:

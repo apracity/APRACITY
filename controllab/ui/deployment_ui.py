@@ -9,7 +9,7 @@ import tkinter as tk
 from tkinter import filedialog, messagebox, ttk
 
 from controllab.core.control_core import Config, export_c
-from controllab.io.parameter_transfer import TransferClient, TransferError, preview_frames
+from controllab.io.parameter_transfer import TransferClient, TransferError, parameter_values, preview_frames
 from controllab.io.serial_transport import list_ports
 from controllab.paths import resource_path
 
@@ -108,6 +108,22 @@ class DeploymentPanel(ttk.Frame):
         except (ValueError, TypeError) as exc:
             self.status.set(f"未开始：{exc}")
             return False
+        fields = "    ".join(f"{k}={v}" for k, v in parameter_values(snapshot).items())
+        if not messagebox.askyesno(
+                "确认实机参数下发",
+                f"将修改 {port}（{baud} baud）的 CP1 单环 PID 参数。\n\n{fields}\n\n"
+                "请确认设备已处于安全调试状态，参数与固件单位一致。继续写入并回读？",
+                icon="warning", default="no", parent=self):
+            self.status.set("已放弃下发，未打开串口。")
+            return False
+        # Modal prompts pump Tk events. Recheck mutable state before opening a port.
+        try:
+            if (self.dead or self.is_capture_active() or self.port.get() != port
+                    or int(self.baud.get()) != baud or self._snapshot() != snapshot):
+                raise TransferError("设备或参数已变化，请重新核对后下发。")
+        except (ValueError, TypeError) as exc:
+            self.status.set(f"未开始：{exc}")
+            return False
         self.cancel_event = threading.Event()
         self.last_verified = None
         self.send_button.configure(state="disabled")
@@ -163,7 +179,7 @@ class DeploymentPanel(ttk.Frame):
         if finished:
             self.send_button.configure(state="normal")
             self.cancel_button.configure(state="disabled")
-        elif self.worker is not None and self.worker.is_alive():
+        elif self.worker is not None:
             self.poll_job = self.scheduler.after(50, self._poll)
         else:
             self.send_button.configure(state="normal")
