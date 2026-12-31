@@ -1,0 +1,193 @@
+{
+  "blocks": {
+    "r": {
+      "id": "r",
+      "kind": "Step",
+      "x": 0,
+      "y": 0,
+      "params": {
+        "t0": 0.2,
+        "value": 1.0
+      },
+      "name": "阶跃",
+      "unit": ""
+    },
+    "error": {
+      "id": "error",
+      "kind": "Sum",
+      "x": 210,
+      "y": 0,
+      "params": {
+        "signs": "+-"
+      },
+      "name": "加减器",
+      "unit": ""
+    },
+    "pi": {
+      "id": "pi",
+      "kind": "PI",
+      "x": 420,
+      "y": 0,
+      "params": {
+        "kp": 2.0,
+        "limit": 12.0,
+        "ki": 4.0,
+        "anti": true,
+        "i0": 0.0
+      },
+      "name": "PI",
+      "unit": ""
+    },
+    "plant": {
+      "id": "plant",
+      "kind": "First",
+      "x": 630,
+      "y": 0,
+      "params": {
+        "gain": 1.0,
+        "tau": 0.5,
+        "x0": 0.0
+      },
+      "name": "一阶惯性",
+      "unit": ""
+    },
+    "sensor": {
+      "id": "sensor",
+      "kind": "Sum",
+      "x": 840,
+      "y": 0,
+      "params": {
+        "signs": "++"
+      },
+      "name": "加减器",
+      "unit": ""
+    },
+    "filter": {
+      "id": "filter",
+      "kind": "Low",
+      "x": 1050,
+      "y": 0,
+      "params": {
+        "tau": 0.05,
+        "x0": 0.0
+      },
+      "name": "一阶低通",
+      "unit": ""
+    },
+    "noise": {
+      "id": "noise",
+      "kind": "Noise",
+      "x": 630,
+      "y": 155,
+      "params": {
+        "seed": 42,
+        "sigma": 0.05
+      },
+      "name": "白噪声",
+      "unit": ""
+    },
+    "scope": {
+      "id": "scope",
+      "kind": "Scope",
+      "x": 1275,
+      "y": 0,
+      "params": {
+        "channels": 3
+      },
+      "name": "示波器",
+      "unit": ""
+    }
+  },
+  "wires": [
+    {
+      "src": "r",
+      "dst": "error",
+      "port": 0,
+      "out": 0,
+      "name": "",
+      "bend": null
+    },
+    {
+      "src": "error",
+      "dst": "pi",
+      "port": 0,
+      "out": 0,
+      "name": "",
+      "bend": null
+    },
+    {
+      "src": "pi",
+      "dst": "plant",
+      "port": 0,
+      "out": 0,
+      "name": "",
+      "bend": null
+    },
+    {
+      "src": "plant",
+      "dst": "sensor",
+      "port": 0,
+      "out": 0,
+      "name": "",
+      "bend": null
+    },
+    {
+      "src": "sensor",
+      "dst": "filter",
+      "port": 0,
+      "out": 0,
+      "name": "",
+      "bend": null
+    },
+    {
+      "src": "noise",
+      "dst": "sensor",
+      "port": 1,
+      "out": 0,
+      "name": "",
+      "bend": null
+    },
+    {
+      "src": "filter",
+      "dst": "error",
+      "port": 1,
+      "out": 0,
+      "name": "",
+      "bend": null
+    },
+    {
+      "src": "sensor",
+      "dst": "scope",
+      "port": 0,
+      "out": 0,
+      "name": "测量",
+      "bend": null
+    },
+    {
+      "src": "filter",
+      "dst": "scope",
+      "port": 1,
+      "out": 0,
+      "name": "滤波",
+      "bend": null
+    },
+    {
+      "src": "plant",
+      "dst": "scope",
+      "port": 2,
+      "out": 0,
+      "name": "实际",
+      "bend": null
+    }
+  ],
+  "dt": 0.005,
+  "duration": 4.0,
+  "solver": "RK4",
+  "view": [
+    1.0,
+    0.0,
+    0.0
+  ],
+  "probes": [],
+  "version": 1
+}

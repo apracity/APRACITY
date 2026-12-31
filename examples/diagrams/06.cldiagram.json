@@ -1,0 +1,232 @@
+{
+  "blocks": {
+    "r": {
+      "id": "r",
+      "kind": "Step",
+      "x": 0,
+      "y": 0,
+      "params": {
+        "t0": 0.2,
+        "value": 1.0
+      },
+      "name": "阶跃",
+      "unit": ""
+    },
+    "e0": {
+      "id": "e0",
+      "kind": "Sum",
+      "x": 220,
+      "y": 0,
+      "params": {
+        "signs": "+-"
+      },
+      "name": "加减器",
+      "unit": ""
+    },
+    "pi0": {
+      "id": "pi0",
+      "kind": "PI",
+      "x": 430,
+      "y": 0,
+      "params": {
+        "kp": 2.0,
+        "limit": 12.0,
+        "ki": 4.0,
+        "anti": true,
+        "i0": 0.0
+      },
+      "name": "PI",
+      "unit": ""
+    },
+    "y0": {
+      "id": "y0",
+      "kind": "First",
+      "x": 860,
+      "y": 0,
+      "params": {
+        "gain": 1.0,
+        "tau": 0.5,
+        "x0": 0.0
+      },
+      "name": "一阶惯性",
+      "unit": ""
+    },
+    "e1": {
+      "id": "e1",
+      "kind": "Sum",
+      "x": 220,
+      "y": 190,
+      "params": {
+        "signs": "+-"
+      },
+      "name": "加减器",
+      "unit": ""
+    },
+    "pi1": {
+      "id": "pi1",
+      "kind": "PI",
+      "x": 430,
+      "y": 190,
+      "params": {
+        "kp": 2.0,
+        "limit": 12.0,
+        "ki": 4.0,
+        "anti": true,
+        "i0": 0.0
+      },
+      "name": "PI",
+      "unit": ""
+    },
+    "y1": {
+      "id": "y1",
+      "kind": "First",
+      "x": 860,
+      "y": 190,
+      "params": {
+        "gain": 1.0,
+        "tau": 0.5,
+        "x0": 0.0
+      },
+      "name": "一阶惯性",
+      "unit": ""
+    },
+    "ff": {
+      "id": "ff",
+      "kind": "Sum",
+      "x": 645,
+      "y": 190,
+      "params": {
+        "signs": "++"
+      },
+      "name": "加减器",
+      "unit": ""
+    },
+    "scope": {
+      "id": "scope",
+      "kind": "Scope",
+      "x": 1085,
+      "y": 0,
+      "params": {
+        "channels": 3
+      },
+      "name": "示波器",
+      "unit": ""
+    }
+  },
+  "wires": [
+    {
+      "src": "r",
+      "dst": "e0",
+      "port": 0,
+      "out": 0,
+      "name": "",
+      "bend": null
+    },
+    {
+      "src": "e0",
+      "dst": "pi0",
+      "port": 0,
+      "out": 0,
+      "name": "",
+      "bend": null
+    },
+    {
+      "src": "y0",
+      "dst": "e0",
+      "port": 1,
+      "out": 0,
+      "name": "",
+      "bend": 128.0
+    },
+    {
+      "src": "pi0",
+      "dst": "y0",
+      "port": 0,
+      "out": 0,
+      "name": "",
+      "bend": null
+    },
+    {
+      "src": "r",
+      "dst": "e1",
+      "port": 0,
+      "out": 0,
+      "name": "",
+      "bend": null
+    },
+    {
+      "src": "e1",
+      "dst": "pi1",
+      "port": 0,
+      "out": 0,
+      "name": "",
+      "bend": null
+    },
+    {
+      "src": "y1",
+      "dst": "e1",
+      "port": 1,
+      "out": 0,
+      "name": "",
+      "bend": 318.0
+    },
+    {
+      "src": "pi1",
+      "dst": "ff",
+      "port": 0,
+      "out": 0,
+      "name": "",
+      "bend": null
+    },
+    {
+      "src": "r",
+      "dst": "ff",
+      "port": 1,
+      "out": 0,
+      "name": "",
+      "bend": null
+    },
+    {
+      "src": "ff",
+      "dst": "y1",
+      "port": 0,
+      "out": 0,
+      "name": "",
+      "bend": null
+    },
+    {
+      "src": "r",
+      "dst": "scope",
+      "port": 0,
+      "out": 0,
+      "name": "参考",
+      "bend": null
+    },
+    {
+      "src": "y0",
+      "dst": "scope",
+      "port": 1,
+      "out": 0,
+      "name": "基准",
+      "bend": null
+    },
+    {
+      "src": "y1",
+      "dst": "scope",
+      "port": 2,
+      "out": 0,
+      "name": "加前馈",
+      "bend": null
+    }
+  ],
+  "dt": 0.005,
+  "duration": 4.0,
+  "solver": "RK4",
+  "view": [
+    1.0,
+    0.0,
+    0.0
+  ],
+  "probes": [],
+  "version": 1
+}

@@ -1,0 +1,227 @@
+{
+  "blocks": {
+    "r": {
+      "id": "r",
+      "kind": "Step",
+      "x": 0,
+      "y": 0,
+      "params": {
+        "t0": 0.2,
+        "value": 1.0
+      },
+      "name": "阶跃",
+      "unit": ""
+    },
+    "position": {
+      "id": "position",
+      "kind": "Sum",
+      "x": 205,
+      "y": 0,
+      "params": {
+        "signs": "+-"
+      },
+      "name": "加减器",
+      "unit": ""
+    },
+    "outer": {
+      "id": "outer",
+      "kind": "P",
+      "x": 420,
+      "y": 0,
+      "params": {
+        "kp": 3.0,
+        "limit": 12.0
+      },
+      "name": "P",
+      "unit": ""
+    },
+    "err": {
+      "id": "err",
+      "kind": "Sum",
+      "x": 635,
+      "y": 0,
+      "params": {
+        "signs": "+-"
+      },
+      "name": "加减器",
+      "unit": ""
+    },
+    "speed": {
+      "id": "speed",
+      "kind": "PID",
+      "x": 850,
+      "y": 0,
+      "params": {
+        "kp": 1.8,
+        "limit": 12.0,
+        "ki": 10.0,
+        "anti": true,
+        "i0": 0.0,
+        "kd": 0.005,
+        "tf": 0.02,
+        "measurement": false
+      },
+      "name": "PID",
+      "unit": ""
+    },
+    "motor": {
+      "id": "motor",
+      "kind": "Motor",
+      "x": 1070,
+      "y": 0,
+      "params": {
+        "R": 1.0,
+        "L": 0.05,
+        "J": 0.02,
+        "B": 0.1,
+        "Kt": 0.5,
+        "Ke": 0.5,
+        "initial": [
+          0.0,
+          0.0,
+          0.0
+        ]
+      },
+      "name": "直流电机",
+      "unit": ""
+    },
+    "load": {
+      "id": "load",
+      "kind": "Constant",
+      "x": 850,
+      "y": 145,
+      "params": {
+        "value": 0.0
+      },
+      "name": "常数",
+      "unit": ""
+    },
+    "scope": {
+      "id": "scope",
+      "kind": "Scope",
+      "x": 1295,
+      "y": 0,
+      "params": {
+        "channels": 5
+      },
+      "name": "示波器",
+      "unit": ""
+    }
+  },
+  "wires": [
+    {
+      "src": "r",
+      "dst": "position",
+      "port": 0,
+      "out": 0,
+      "name": "",
+      "bend": null
+    },
+    {
+      "src": "position",
+      "dst": "outer",
+      "port": 0,
+      "out": 0,
+      "name": "",
+      "bend": null
+    },
+    {
+      "src": "outer",
+      "dst": "err",
+      "port": 0,
+      "out": 0,
+      "name": "",
+      "bend": null
+    },
+    {
+      "src": "err",
+      "dst": "speed",
+      "port": 0,
+      "out": 0,
+      "name": "",
+      "bend": null
+    },
+    {
+      "src": "speed",
+      "dst": "motor",
+      "port": 0,
+      "out": 0,
+      "name": "",
+      "bend": null
+    },
+    {
+      "src": "load",
+      "dst": "motor",
+      "port": 1,
+      "out": 0,
+      "name": "",
+      "bend": null
+    },
+    {
+      "src": "motor",
+      "dst": "err",
+      "port": 1,
+      "out": 1,
+      "name": "",
+      "bend": null
+    },
+    {
+      "src": "motor",
+      "dst": "position",
+      "port": 1,
+      "out": 2,
+      "name": "",
+      "bend": 300.0
+    },
+    {
+      "src": "r",
+      "dst": "scope",
+      "port": 0,
+      "out": 0,
+      "name": "目标位置",
+      "bend": null
+    },
+    {
+      "src": "motor",
+      "dst": "scope",
+      "port": 1,
+      "out": 2,
+      "name": "实际位置",
+      "bend": null
+    },
+    {
+      "src": "outer",
+      "dst": "scope",
+      "port": 2,
+      "out": 0,
+      "name": "目标速度",
+      "bend": null
+    },
+    {
+      "src": "motor",
+      "dst": "scope",
+      "port": 3,
+      "out": 1,
+      "name": "速度",
+      "bend": null
+    },
+    {
+      "src": "speed",
+      "dst": "scope",
+      "port": 4,
+      "out": 0,
+      "name": "电压",
+      "bend": null
+    }
+  ],
+  "dt": 0.005,
+  "duration": 4.0,
+  "solver": "RK4",
+  "view": [
+    1.0,
+    0.0,
+    0.0
+  ],
+  "probes": [],
+  "version": 1
+}

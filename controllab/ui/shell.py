@@ -22,6 +22,7 @@ def resize_handle(parent, panel, side, minimum, maximum):
 
 
 def build_shell(app):
+    from controllab.diagram.workbench import open_diagram
     rail = tk.Frame(app, bg=P["nav"], width=162)
     rail.pack(side="left", fill="y")
     rail.pack_propagate(False)
@@ -38,7 +39,7 @@ def build_shell(app):
         parent = footer if key in ("settings", "help") else rail
         if key in ("debug", "lab", "settings"):
             tk.Frame(parent, height=1, bg=P["nav_hover"]).pack(fill="x", padx=12, pady=6)
-        actions = {"workspace": app.projects.open, "analysis": app.open_frequency,
+        actions = {"diagram": lambda: open_diagram(app), "workspace": app.projects.open, "analysis": app.open_frequency,
                    "lab": app.open_modern_lab, "settings": lambda: settings(app),
                    "sim": app.open_time_domain}
         button = tk.Button(parent, text=label, command=actions.get(key, lambda k=key: app.navigate_page(k)),
@@ -51,7 +52,7 @@ def build_shell(app):
         button.bind("<Enter>", lambda e, b=button, t=label: hover(b,t))
         button.bind("<Leave>", lambda e, b=button: leave(b))
         app.rail_items[key] = button
-        if key not in ("analysis","settings","lab","workspace"):
+        if key not in ("analysis","settings","lab","workspace","diagram"):
             app.nav_buttons[key] = button
     app.active_rail = None
     body = ttk.Frame(app, padding=(8, 8, 12, 8))
@@ -107,11 +108,12 @@ def build_shell(app):
 
 
 TITLES = dict(workspace="工作空间", debug="数据采集", signal="信号处理", data="系统建模",
-              analysis="系统分析", sim="控制设计", review="实测复盘", lab="教学实验",
+              analysis="系统分析", sim="控制设计", diagram="控制框图", review="实测复盘", lab="教学实验",
               settings="设置", help="使用帮助")
 
 # Polylines on a shared 20 px grid, independent of the system symbol font.
 GLYPHS = {
+    "diagram": [[1,4,7,4,7,10,1,10,1,4],[7,7,14,7,14,12],[11,12,18,12,18,18,11,18,11,12]],
     "workspace": [[2,16,2,4,8,4,10,6,17,6,17,16,2,16],[2,9,17,9]],
     "debug": [[6,2,6,7],[13,2,13,7],[3,7,16,7,16,11,12,15,7,15,3,11,3,7],[10,15,10,18]],
     "signal": [[1,10,5,10,8,3,11,16,14,10,18,10]],

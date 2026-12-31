@@ -1303,6 +1303,9 @@ class App(ControlTasks, tk.Tk):
             return
         if not self.projects.may_leave():
             return
+        diagram = getattr(self, "diagram", None)
+        if diagram and diagram.winfo_exists() and not diagram.leave():
+            return
         try:
             self.save_step_preferences()
             data = data_dir()

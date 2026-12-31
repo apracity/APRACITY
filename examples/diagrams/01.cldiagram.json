@@ -1,0 +1,76 @@
+{
+  "blocks": {
+    "r": {
+      "id": "r",
+      "kind": "Step",
+      "x": 0,
+      "y": 0,
+      "params": {
+        "t0": 0.2,
+        "value": 1.0
+      },
+      "name": "阶跃",
+      "unit": ""
+    },
+    "plant": {
+      "id": "plant",
+      "kind": "First",
+      "x": 220,
+      "y": 0,
+      "params": {
+        "gain": 1.0,
+        "tau": 0.5,
+        "x0": 0.0
+      },
+      "name": "一阶惯性",
+      "unit": ""
+    },
+    "scope": {
+      "id": "scope",
+      "kind": "Scope",
+      "x": 445,
+      "y": 0,
+      "params": {
+        "channels": 2
+      },
+      "name": "示波器",
+      "unit": ""
+    }
+  },
+  "wires": [
+    {
+      "src": "r",
+      "dst": "plant",
+      "port": 0,
+      "out": 0,
+      "name": "",
+      "bend": null
+    },
+    {
+      "src": "plant",
+      "dst": "scope",
+      "port": 0,
+      "out": 0,
+      "name": "输出",
+      "bend": null
+    },
+    {
+      "src": "r",
+      "dst": "scope",
+      "port": 1,
+      "out": 0,
+      "name": "参考",
+      "bend": null
+    }
+  ],
+  "dt": 0.005,
+  "duration": 4.0,
+  "solver": "RK4",
+  "view": [
+    1.0,
+    0.0,
+    0.0
+  ],
+  "probes": [],
+  "version": 1
+}
