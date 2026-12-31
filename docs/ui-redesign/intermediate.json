@@ -1,0 +1,151 @@
+{
+  "errors": [],
+  "pages": [
+    {
+      "requested": [
+        1366,
+        768
+      ],
+      "actual": [
+        1366,
+        768
+      ],
+      "page": "debug",
+      "header_fits": true,
+      "capture": "captured 1366x768 with bitblt-client in 0.78s"
+    },
+    {
+      "requested": [
+        1366,
+        768
+      ],
+      "actual": [
+        1366,
+        768
+      ],
+      "page": "signal",
+      "header_fits": true,
+      "capture": "captured 1366x768 with bitblt-client in 0.61s"
+    },
+    {
+      "requested": [
+        1366,
+        768
+      ],
+      "actual": [
+        1366,
+        768
+      ],
+      "page": "data",
+      "header_fits": true,
+      "capture": "captured 1366x768 with bitblt-client in 0.59s"
+    },
+    {
+      "requested": [
+        1366,
+        768
+      ],
+      "actual": [
+        1366,
+        768
+      ],
+      "page": "sim",
+      "kd_visible": true,
+      "plots": [
+        [
+          844,
+          237
+        ],
+        [
+          844,
+          191
+        ]
+      ],
+      "header_fits": true,
+      "controls": {
+        "kp": true,
+        "ki": true,
+        "kd": true
+      },
+      "capture": "captured 1366x768 with bitblt-client in 0.62s"
+    },
+    {
+      "requested": [
+        1366,
+        768
+      ],
+      "actual": [
+        1366,
+        768
+      ],
+      "page": "review",
+      "header_fits": true,
+      "capture": "captured 1366x768 with bitblt-client in 0.64s"
+    },
+    {
+      "requested": [
+        1366,
+        768
+      ],
+      "actual": [
+        1366,
+        768
+      ],
+      "page": "help",
+      "header_fits": true,
+      "capture": "captured 1366x768 with bitblt-client in 0.56s"
+    }
+  ],
+  "navigation_ms": [
+    1742.94,
+    1950.36,
+    2572.48,
+    1974.22,
+    939.87,
+    210.6,
+    132.05,
+    245.45,
+    143.11,
+    140.55,
+    84.1,
+    196.2,
+    111.83,
+    219.48,
+    132.28,
+    138.5,
+    102.55,
+    191.66
+  ],
+  "redraws": [
+    3,
+    8,
+    4,
+    3,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0
+  ],
+  "startup_ms": 3561.24,
+  "screen": [
+    2560,
+    1600
+  ],
+  "dpi": 143.858407079646,
+  "analysis": "captured 1366x768 with bitblt-client in 0.59s",
+  "lab": "captured 1160x760 with bitblt-client in 0.64s",
+  "workspace": "captured 1060x620 with bitblt-client in 0.61s",
+  "settings": "captured 261x161 with bitblt-client in 0.48s",
+  "zoomed": "zoomed",
+  "normal": "normal"
+}

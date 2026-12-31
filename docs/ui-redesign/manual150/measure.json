@@ -1,0 +1,102 @@
+{
+  "errors": [],
+  "pages": [
+    {
+      "requested": [
+        1366,
+        768
+      ],
+      "actual": [
+        1366,
+        768
+      ],
+      "page": "sim",
+      "kd_visible": true,
+      "plots": [
+        [
+          844,
+          237
+        ],
+        [
+          844,
+          191
+        ]
+      ],
+      "header_fits": true,
+      "controls": {
+        "kp": true,
+        "ki": true,
+        "kd": true
+      },
+      "capture": "captured 1366x768 with bitblt-client in 0.89s"
+    },
+    {
+      "requested": [
+        1920,
+        1080
+      ],
+      "actual": [
+        1920,
+        1080
+      ],
+      "page": "sim",
+      "kd_visible": true,
+      "plots": [
+        [
+          1398,
+          409
+        ],
+        [
+          1398,
+          331
+        ]
+      ],
+      "header_fits": true,
+      "controls": {
+        "kp": true,
+        "ki": true,
+        "kd": true
+      },
+      "capture": "captured 1920x1080 with bitblt-client in 0.80s"
+    },
+    {
+      "requested": [
+        2560,
+        1440
+      ],
+      "actual": [
+        2560,
+        1440
+      ],
+      "page": "sim",
+      "kd_visible": true,
+      "plots": [
+        [
+          2038,
+          609
+        ],
+        [
+          2038,
+          491
+        ]
+      ],
+      "header_fits": true,
+      "controls": {
+        "kp": true,
+        "ki": true,
+        "kd": true
+      },
+      "capture": "captured 2560x1440 with bitblt-client in 0.98s"
+    }
+  ],
+  "navigation_ms": [],
+  "redraws": [],
+  "startup_ms": 12205.06,
+  "screen": [
+    2560,
+    1600
+  ],
+  "dpi": 143.858407079646,
+  "zoomed": "zoomed",
+  "normal": "normal"
+}

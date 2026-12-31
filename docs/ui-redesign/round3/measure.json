@@ -1,0 +1,301 @@
+{
+  "errors": [],
+  "pages": [
+    {
+      "requested": [
+        1366,
+        768
+      ],
+      "actual": [
+        1366,
+        768
+      ],
+      "page": "debug",
+      "header_fits": true,
+      "capture": "captured 1366x768 with bitblt-client in 0.69s"
+    },
+    {
+      "requested": [
+        1366,
+        768
+      ],
+      "actual": [
+        1366,
+        768
+      ],
+      "page": "signal",
+      "header_fits": true,
+      "capture": "captured 1366x768 with bitblt-client in 0.62s"
+    },
+    {
+      "requested": [
+        1366,
+        768
+      ],
+      "actual": [
+        1366,
+        768
+      ],
+      "page": "data",
+      "header_fits": true,
+      "capture": "captured 1366x768 with bitblt-client in 0.66s"
+    },
+    {
+      "requested": [
+        1366,
+        768
+      ],
+      "actual": [
+        1366,
+        768
+      ],
+      "page": "sim",
+      "kd_visible": true,
+      "plots": [
+        [
+          844,
+          274
+        ],
+        [
+          844,
+          154
+        ]
+      ],
+      "header_fits": true,
+      "controls": {
+        "kp": true,
+        "ki": true,
+        "kd": true
+      },
+      "capture": "captured 1366x768 with bitblt-client in 0.69s"
+    },
+    {
+      "requested": [
+        1366,
+        768
+      ],
+      "actual": [
+        1366,
+        768
+      ],
+      "page": "review",
+      "header_fits": true,
+      "capture": "captured 1366x768 with bitblt-client in 0.66s"
+    },
+    {
+      "requested": [
+        1366,
+        768
+      ],
+      "actual": [
+        1366,
+        768
+      ],
+      "page": "help",
+      "header_fits": true,
+      "capture": "captured 1366x768 with bitblt-client in 0.69s"
+    },
+    {
+      "requested": [
+        1920,
+        1080
+      ],
+      "actual": [
+        1920,
+        1080
+      ],
+      "page": "debug",
+      "header_fits": true,
+      "capture": "captured 1920x1080 with bitblt-client in 0.73s"
+    },
+    {
+      "requested": [
+        1920,
+        1080
+      ],
+      "actual": [
+        1920,
+        1080
+      ],
+      "page": "signal",
+      "header_fits": true,
+      "capture": "captured 1920x1080 with bitblt-client in 0.72s"
+    },
+    {
+      "requested": [
+        1920,
+        1080
+      ],
+      "actual": [
+        1920,
+        1080
+      ],
+      "page": "data",
+      "header_fits": true,
+      "capture": "captured 1920x1080 with bitblt-client in 0.81s"
+    },
+    {
+      "requested": [
+        1920,
+        1080
+      ],
+      "actual": [
+        1920,
+        1080
+      ],
+      "page": "sim",
+      "kd_visible": true,
+      "plots": [
+        [
+          844,
+          274
+        ],
+        [
+          844,
+          154
+        ]
+      ],
+      "header_fits": true,
+      "controls": {
+        "kp": false,
+        "ki": false,
+        "kd": false
+      },
+      "capture": "captured 1920x1080 with bitblt-client in 0.70s"
+    },
+    {
+      "requested": [
+        1920,
+        1080
+      ],
+      "actual": [
+        1920,
+        1080
+      ],
+      "page": "review",
+      "header_fits": true,
+      "capture": "captured 1920x1080 with bitblt-client in 0.91s"
+    },
+    {
+      "requested": [
+        1920,
+        1080
+      ],
+      "actual": [
+        1920,
+        1080
+      ],
+      "page": "help",
+      "header_fits": true,
+      "capture": "captured 1920x1080 with bitblt-client in 0.81s"
+    },
+    {
+      "requested": [
+        2560,
+        1440
+      ],
+      "actual": [
+        2560,
+        1440
+      ],
+      "page": "debug",
+      "header_fits": true,
+      "capture": "captured 2560x1440 with bitblt-client in 0.98s"
+    },
+    {
+      "requested": [
+        2560,
+        1440
+      ],
+      "actual": [
+        2560,
+        1440
+      ],
+      "page": "signal",
+      "header_fits": true,
+      "capture": "captured 2560x1440 with bitblt-client in 1.05s"
+    },
+    {
+      "requested": [
+        2560,
+        1440
+      ],
+      "actual": [
+        2560,
+        1440
+      ],
+      "page": "data",
+      "header_fits": true,
+      "capture": "captured 2560x1440 with bitblt-client in 1.16s"
+    },
+    {
+      "requested": [
+        2560,
+        1440
+      ],
+      "actual": [
+        2560,
+        1440
+      ],
+      "page": "sim",
+      "kd_visible": true,
+      "plots": [
+        [
+          844,
+          274
+        ],
+        [
+          844,
+          154
+        ]
+      ],
+      "header_fits": true,
+      "controls": {
+        "kp": false,
+        "ki": false,
+        "kd": false
+      },
+      "capture": "captured 2560x1440 with bitblt-client in 1.00s"
+    },
+    {
+      "requested": [
+        2560,
+        1440
+      ],
+      "actual": [
+        2560,
+        1440
+      ],
+      "page": "review",
+      "header_fits": true,
+      "capture": "captured 2560x1440 with bitblt-client in 0.95s"
+    },
+    {
+      "requested": [
+        2560,
+        1440
+      ],
+      "actual": [
+        2560,
+        1440
+      ],
+      "page": "help",
+      "header_fits": true,
+      "capture": "captured 2560x1440 with bitblt-client in 0.98s"
+    }
+  ],
+  "navigation_ms": [],
+  "redraws": [],
+  "startup_ms": 7332.76,
+  "screen": [
+    2560,
+    1600
+  ],
+  "dpi": 143.858407079646,
+  "analysis": "captured 1366x768 with bitblt-client in 0.67s",
+  "lab": "captured 1160x760 with bitblt-client in 0.72s",
+  "workspace": "captured 1060x620 with bitblt-client in 0.64s",
+  "settings": "captured 261x161 with bitblt-client in 0.52s",
+  "zoomed": "zoomed",
+  "normal": "normal"
+}

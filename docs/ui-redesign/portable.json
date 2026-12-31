@@ -1,0 +1,8 @@
+{
+  "sha256": "5856f081e3c55f6424f1ec6e7dcff2cfb5086fc36456dd6d478a82491e0e372f",
+  "bytes": 55454684,
+  "smoke_s": 7.160830699998769,
+  "exit": 0,
+  "capture": "captured 1460x940 with bitblt-client in 0.94s",
+  "session": true
+}
