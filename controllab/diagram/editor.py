@@ -21,6 +21,7 @@ class Editor(tk.Toplevel):
         self.minsize(1080,640)
         self.folder=Path(folder or data_dir())/"diagrams"
         self.folder.mkdir(exist_ok=True,parents=True)
+        self.owns_backup=False
         self.recovery=self.folder/"recovery.cldiagram.json"
         self.recent=self.folder/"recent.json"
         self.path=None
@@ -117,12 +118,12 @@ class Editor(tk.Toplevel):
         tree.bind("<Double-Button-1>",lambda e:self.add(tree.focus()))
         tree.bind("<Return>",lambda e:self.add(tree.focus()))
 
-    def add(self,kind,x=None,y=None,**params):
+    def add(self,kind,x=None,top=None,**params):
         if kind not in REGISTRY: return
         if x is None:
             shift=len(self.m.blocks)%5*22
-            x,y=self.board.winfo_width()/2+shift,self.board.winfo_height()/2+shift
-        u,v=self.board.world(x,y)
+            x,top=self.board.winfo_width()/2+shift,self.board.winfo_height()/2+shift
+        u,v=self.board.world(x,top)
         self.before()
         key=self.m.add(kind,round((u-72)/10)*10,round((v-38)/10)*10,**params)
         self.board.selected={key}
@@ -257,7 +258,9 @@ class Editor(tk.Toplevel):
 
     def backup(self):
         if self.dirty:
-            try: self.m.save(self.recovery)
+            try:
+                self.m.save(self.recovery)
+                self.owns_backup=True
             except (ValueError,OSError) as exc: self.note.set("恢复副本失败 "+str(exc))
 
     def leave(self):
@@ -341,5 +344,7 @@ class Editor(tk.Toplevel):
         for job in self.jobs.values(): self.after_cancel(job)
         self.jobs.clear()
         self.invalidate()
-        self.recovery.unlink(missing_ok=True)
+        if self.owns_backup:
+            try: self.recovery.unlink(missing_ok=True)
+            except OSError: pass
         super().destroy()

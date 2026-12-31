@@ -36,15 +36,18 @@ def route(m,w):
     a,b=m.blocks[w.src],m.blocks[w.dst]
     x,y=port(a,w.out,1)
     u,v=port(b,w.port,0)
-    if u-x>W+70:
+    if u-x>W+70 and any(
+        x < other.x < u and other.y < max(y,v)+8 and other.y+height(other)>min(y,v)-8
+        for other in m.blocks.values()
+    ):
         # Carry long feed-forward branches above intervening blocks.
         lane=w.bend if w.bend is not None else min(t.y for t in m.blocks.values())-30-19*w.port
-        return [(x,y),(x+16,y),(x+16,lane),(u-16,lane),(u-16,v),(u,v)]
+        return [(x,y),(x+16,y),(x+16,lane),(u-16-7*w.port,lane),(u-16-7*w.port,v),(u,v)]
     if u>x+26:
         h=w.bend if w.bend is not None else (x+u)/2
         return [(x,y),(h,y),(h,v),(u,v)]
     h=w.bend if w.bend is not None else max(t.y+height(t) for t in m.blocks.values())+32+18*w.port
-    return [(x,y),(x+16,y),(x+16,h),(u-16,h),(u-16,v),(u,v)]
+    return [(x,y),(x+16+7*w.out,y),(x+16+7*w.out,h),(u-16,h),(u-16,v),(u,v)]
 
 
 class Board(tk.Canvas):
@@ -57,7 +60,9 @@ class Board(tk.Canvas):
         self.drag=None
         self.clip=None
         self.error=None
-        self.bind("<Configure>",lambda e:self.draw())
+        self.pending_fit=None
+        self.bind("<Configure>",self.on_size)
+        self.bind("<Map>",self.on_size)
         self.bind("<MouseWheel>",lambda e:self.zoom(1.12 if e.delta>0 else 1/1.12,e.x,e.y))
         for i in (1,2,3):
             self.bind(f"<ButtonPress-{i}>",self.press)
@@ -88,9 +93,19 @@ class Board(tk.Canvas):
         self.model.view=[s,x-u*s,y-v*s]
         self.draw()
 
+    def on_size(self,event):
+        if self.pending_fit is self.model:
+            self.fit()
+        else:
+            self.draw()
+
     def fit(self):
         m=self.model
         if not m.blocks: return
+        if not self.winfo_ismapped() or min(self.winfo_width(),self.winfo_height())<=1:
+            self.pending_fit=m
+            return
+        self.pending_fit=None
         points=[p for w in m.wires for p in route(m,w)]
         for b in m.blocks.values():
             points.extend([(b.x-16,b.y-10),(b.x+W+16,b.y+height(b)+10)])
@@ -151,9 +166,9 @@ class Board(tk.Canvas):
             self.create_rectangle(x,y,u,v,fill="white",outline=edge,width=2 if active else 1,tags=tag)
             self.create_rectangle(x+1,y+1,x+5*s,y+height(block)*s-1,fill=P["accent"] if active else P["blue"],outline="",tags=tag)
             if s>.43:
-                self.create_text((x+u)/2,y+22*s,text=block.name[:9],fill=P["ink"],font=(FONT,-max(11,int(15*s)),"bold"),tags=tag)
+                self.create_text((x+u)/2,y+22*s,text=block.name[:min(8,max(4,int(10*s)))],fill=P["ink"],font=(FONT,-max(12,int(17*s)),"bold"),tags=tag)
                 text=caption(block)
-                self.create_text((x+u)/2,y+50*s,text=text[:min(18,int(20*s+4))],fill=P["blue"],font=(MONO,-max(9,int(12*s))),tags=tag)
+                self.create_text((x+u)/2,y+50*s,text=text[:min(18,int(20*s+4))],fill=P["blue"],font=(MONO,-max(11,int(13*s))),tags=tag)
             for out,ports in enumerate((block.inputs,block.outputs)):
                 for j,label in enumerate(ports):
                     px,py=self.screen(*port(block,j,out))

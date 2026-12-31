@@ -122,14 +122,14 @@ class Integration:
         self.m.save(path)
         self.note.set("框图副本已保存在本机工作空间 · "+path.name)
 
-    def add(self,kind,x=None,y=None,**params):
+    def add(self,kind,x=None,top=None,**params):
         if kind in ("CSV","Data") and not params:
             if kind=="Data":
                 rows=[r for r in self.app.workspace.records if r["kind"]=="data"]
                 if not rows:
                     self.note.set("请先在主窗口保存数据集，或从工程菜单导入 CSV")
                     return
-                return self.from_data(rows[-1]["dataset"])
+                return self.from_data(rows[-1]["dataset"],x,top)
             path=filedialog.askopenfilename(parent=self,filetypes=[("CSV","*.csv")])
             if not path:return
             try:
@@ -151,11 +151,11 @@ class Integration:
             except (OSError,ValueError,TypeError,csv.Error) as exc:
                 self.note.set(str(exc))
                 return
-        try:return super().add(kind,x,y,**params)
+        try:return super().add(kind,x,top,**params)
         except (ValueError,TypeError) as exc:self.note.set(str(exc))
 
-    def from_data(self,data):
-        return self.add("Data",t=list(data["t"]),y=list(data["signal"]))
+    def from_data(self,data,x=None,top=None):
+        return self.add("Data",x,top,t=list(map(float,data["t"])),y=list(map(float,data["signal"])))
 
     def from_config(self,c):
         k,p=plant(c)

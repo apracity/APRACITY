@@ -3,8 +3,9 @@
 numpy>=1.26
 scipy>=1.11
 pyserial>=3.5
+pillow>=10
 
 # 测试与本地验证的额外依赖（不随运行安装）：
-#   python -m pip install "pillow>=10" "pywin32>=305"
-# Pillow 与 pywin32 只被截图、窗口与快捷方式检查使用，运行 GUI 不需要。
+#   python -m pip install "pywin32>=305"
+# Pillow 用于框图 PNG 导出。pywin32 用于本地窗口验收。
 # 若本机没有 gcc，C 发送端一致性测试会显式跳过，不影响其余测试。

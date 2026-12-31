@@ -48,7 +48,7 @@ class Workbench(Integration,Editor):
         solver.pack(side="left",padx=4)
         solver.bind("<<ComboboxSelected>>",self.configure_run)
         self.button("运行",self.start,True)
-        self.button("暂停",self.pause.set)
+        self.button("暂停",lambda:self.pause.set())
         self.button("单步",lambda:self.start(True))
         self.button("停止",self.stop)
         self.edit.add_command(label="复位仿真",command=self.reset)
@@ -76,16 +76,20 @@ class Workbench(Integration,Editor):
         if self.recovery.exists() and messagebox.askyesno("恢复","发现异常退出前的框图，是否恢复？",parent=self):
             try:
                 self.replace(Diagram.load(self.recovery))
+                self.owns_backup=True
                 self.dirty=True
                 self.titlebar()
             except (ValueError,OSError) as exc:
                 self.note.set(str(exc))
+        if self.recovery.exists() and not self.owns_backup:
+            from uuid import uuid4
+            self.recovery.rename(self.folder/("previous-"+uuid4().hex+".cldiagram.json"))
 
     def lesson(self,i):
         if self.leave():
             self.replace(example(i))
             self.note.set(LESSONS[i][1])
-            self.later("fit",10,self.board.fit)
+            self.board.fit()
 
     def sync(self):
         self.time.set(f"{self.m.duration:g}")
@@ -174,6 +178,8 @@ class Workbench(Integration,Editor):
         self.channels.delete(0,"end")
         sinks=[w for w in self.m.wires if not self.m.blocks[w.dst].outputs]
         defaults=[(w.src,w.out) for w in sinks] or self.keys[:1]
+        sinks.sort(key=lambda w:(w.dst,w.port))
+        self.keys=list(dict.fromkeys([(w.src,w.out) for w in sinks]+self.keys))
         chosen=list(map(tuple,self.m.probes)) or defaults
         self.labels={}
         for i,key in enumerate(self.keys):

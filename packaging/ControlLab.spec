@@ -13,6 +13,10 @@ from pathlib import Path
 ROOT = Path(SPECPATH).resolve().parent
 
 datas = [
+    (str(ROOT / "examples" / "diagrams"), "examples/diagrams"),
+    (str(ROOT / "examples" / "discrete_pid.cldiagram.json"), "examples"),
+    (str(ROOT / "examples" / "servo_step.csv"), "examples"),
+    (str(ROOT / "examples" / "servo_step.clab.json"), "examples"),
     (str(ROOT / "assets" / "control_lab_black_yellow.ico"), "assets"),
     (str(ROOT / "examples" / "open_loop_step.csv"), "examples"),
     (str(ROOT / "docs" / "protocol.md"), "docs"),

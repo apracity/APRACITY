@@ -18,3 +18,11 @@ integration.py、工作空间菜单与示波器接入 CSV、当前模型、已�
 
 ## 阶段五 · 导出离散控制器 C99
 新增 codegen.py、工程菜单、discrete_pid 示例与 test_c.py。按白名单生成独立状态结构和初始化、单步接口。GCC 编译通过，双实例 201 点对照通过，连续模型拒绝导出。未验证 ARM 与 CMake。下一步为回归、截图和打包。
+
+## 阶段六 · 桌面验收和交付
+
+修正 canvas.py 首次映射、并行路径和参数字号，workbench.py 使用当前任务的暂停事件，domain.py、editor.py 与 integration.py 区分拖放位置和数据列。补充 test_editor.py、tools/check_diagram.py、模块索引、指南与验证记录。更新 requirements.txt 和打包清单，包含二阶伺服与离散 PID 示例。
+
+框图专项 22 项通过。58 种模块以默认参数与常数输入作短时运行检查，未发现非有限输出。独立速度参考误差小于 1e−5 rad/s。CMake 主机构建与 ARM GCC Cortex-M4 目标编译通过。便携 EXE 可从侧栏进入并运行一阶案例，三个尺寸复拍完成。限制与后续优先级见[验收报告](validation.md)。
+
+最终固定源码全量回归通过 893 项，失败、错误、跳过均为 0，耗时 625.921 秒，运行前后源码哈希一致。

@@ -1,0 +1,42 @@
+[
+  {
+    "case": 0,
+    "samples": 801,
+    "seconds": 0.035
+  },
+  {
+    "case": 1,
+    "samples": 801,
+    "seconds": 0.1077
+  },
+  {
+    "case": 2,
+    "samples": 801,
+    "seconds": 0.1532
+  },
+  {
+    "case": 3,
+    "samples": 801,
+    "seconds": 0.1391
+  },
+  {
+    "case": 4,
+    "samples": 801,
+    "seconds": 0.0924
+  },
+  {
+    "case": 5,
+    "samples": 801,
+    "seconds": 0.1957
+  },
+  {
+    "case": 6,
+    "samples": 801,
+    "seconds": 0.1627
+  },
+  {
+    "case": 0,
+    "samples": 100001,
+    "seconds": 4.5584
+  }
+]

@@ -179,10 +179,10 @@ class Diagram:
     probes: list = field(default_factory=list)
     version: int = 1
 
-    def add(self,kind,x=0,y=0,key=None,**params):
+    def add(self,kind,x=0,top=0,key=None,**params):
         key=key or "b"+uuid4().hex[:8]
         require(key not in self.blocks and kind in REGISTRY,"重复 ID 或未知模块")
-        b=Block(key,kind,x,y,{**copy.deepcopy(REGISTRY[kind].defaults),**params},REGISTRY[kind].title)
+        b=Block(key,kind,x,top,{**copy.deepcopy(REGISTRY[kind].defaults),**params},REGISTRY[kind].title)
         b.validate()
         self.blocks[key]=b
         return key
