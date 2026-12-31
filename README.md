@@ -1,101 +1,81 @@
-# ControlLab · 经典控制实验室
+# ControlLab · 控制系统建模与仿真
 
-**Windows 电机建模、控制仿真与实测复盘工具。**
+**在 Windows 上搭一个电机闭环，运行仿真，再用实验数据检查模型。**
 
-ControlLab 是面向控制实验和电机调试的 Windows 桌面应用。用串口或 CSV 取得实际输入和输出，从响应中辨识对象，把模型带进控制仿真，再用新记录检查预测。内置示例可在没有设备时走完这条流程。
+ControlLab 支持图形化控制框图、系统辨识、PID 整定和实测复盘。没有硬件也能开始，内置的七个框图案例和一组二阶伺服数据都可以直接运行。
 
-**[下载安装](#下载安装)** · [终末地风格 UI](#终末地风格的工业界面) · [各工作台](#各工作台) · [跑一次阶跃实验](#跑一次阶跃实验) · [用户指南](docs/用户指南.md) · [版本记录](docs/CHANGELOG.md)
+[GitHub 新版](https://github.com/apracity/APRACITY/tree/feature/control-diagram) · [Gitee 新版与国内图源](https://gitee.com/apracity/control-theroy/tree/feature/control-diagram) · [下载安装](#下载安装) · [试跑速度环](#试跑速度环) · [跑一次阶跃实验](#跑一次阶跃实验) · [中文指南](https://github.com/apracity/APRACITY/blob/63dc42409afd10aee8eabad1554c05e8810e44a7/docs/用户指南.md) · [更新记录](https://github.com/apracity/APRACITY/blob/63dc42409afd10aee8eabad1554c05e8810e44a7/docs/CHANGELOG.md)
 
-![ControlLab 二阶阶跃辨识界面，上图标出响应首峰并叠加模型回放，下图显示开环输入](docs/screenshots/readme-identification.png)
-
-*二阶开环阶跃示例。用同一段输入回放辨识出的模型，观察模型在首峰和衰减段的误差。截图使用程序内置模拟数据。*
+![控制框图实拍。中央是电机速度负反馈，右侧调整 PID，底部对照参考、转速和驱动电压](https://raw.githubusercontent.com/apracity/APRACITY/63dc42409afd10aee8eabad1554c05e8810e44a7/docs/diagram/speed.png)
 
 ## 下载安装
 
-**Windows 10／11 64 位 · v0.2.0 · 约 38 MB**
+| 版本 | 获取方式 | 适合场景 |
+| --- | --- | --- |
+| **2.0 开发预览** | [GitHub 源码 ZIP](https://github.com/apracity/APRACITY/archive/refs/heads/feature/control-diagram.zip) · [Gitee 分支](https://gitee.com/apracity/control-theroy/tree/feature/control-diagram) | 使用控制框图、新版工作空间和下方示例 |
+| **v0.2.0 安装版** | [下载 Windows 安装包](https://github.com/apracity/APRACITY/releases/download/v0.2.0/ControlLab-0.2.0-Setup.exe) · [Gitee 下载（需登录）](https://gitee.com/apracity/control-theroy/raw/downloads/ControlLab-0.2.0-Setup.exe) · [SHA-256](https://gitee.com/apracity/control-theroy/raw/downloads/ControlLab-0.2.0-Setup.exe.sha256) | Windows 10 / 11 x64，免装 Python。此版不含控制框图 |
 
-[下载 Windows 安装包](https://github.com/apracity/APRACITY/releases/download/v0.2.0/ControlLab-0.2.0-Setup.exe) · [Gitee 下载（需登录）](https://gitee.com/apracity/control-theroy/raw/downloads/ControlLab-0.2.0-Setup.exe) · [SHA-256](https://gitee.com/apracity/control-theroy/raw/downloads/ControlLab-0.2.0-Setup.exe.sha256)
+**运行新版**　解压预览源码，在含 `app.py` 的目录打开终端。使用带 Tkinter 的 Python 3.10 或更高版本，运行以下命令。
 
-双击 `ControlLab-0.2.0-Setup.exe`，安装后从开始菜单打开「经典控制实验室」。运行环境随包安装，软件可离线使用。
-
-## 终末地风格的工业界面
-
-界面视觉受《明日方舟：终末地》启发。左侧用深色导航固定实验顺序，荧光黄标出当前工作台和主要操作，浅色图区用于读曲线、刻度和误差。参数滑块旁保留数值输入，便于在扫参数和精确输入之间切换。[视觉参考](https://endfield.hypergryph.com/)
-
-切换主工作台、最大化或还原窗口时，会显示覆盖侧栏和工作区的黑黄加载过渡。页面和窗口布局准备后再揭开遮罩。
-
-![ControlLab 切换到建模辨识时的全窗加载过渡，黑底上显示黄色分段扫描条和目标页面名称](docs/screenshots/readme-transition.png)
-
-## 跑一次阶跃实验
-
-1. 打开 **建模辨识 → 阶跃示例 → 二阶阶跃：超调与首峰**。响应图会标出首峰，并叠加按同一输入算出的模型曲线。
-2. 核对示例结果。增益约为 **1.4**，阻尼比约为 **0.30**，自然频率约为 **5 rad/s**。切到一阶示例，可对照 63.2% 交点如何给出时间常数。
-3. 点击 **应用到控制调试**。改动一个 PID 参数，看输出、控制量和调节时间怎样变化。用 **设为对照** 保存一条基准响应再比较。
-
-![应用二阶辨识模型后的控制仿真，左侧为 PID 参数滑块，右侧为闭环指标、跟踪曲线和控制量](docs/screenshots/readme-control.png)
-
-## 各工作台
-
-**采集验证 → 数据处理 → 建模辨识 → 控制调试 → 实测复盘**
-
-### 01 采集验证
-
-通过 USB／蓝牙串口接入设备，或导入已有 CSV。实时波形同时显示实际输入 `u`、测量输出 `y` 和目标 `r`，支持缩放、冻结画面和查看历史采样点。有六轴设备时，可用 CL2 读取加速度与角速度，并在静止区间估计零偏。
-
-「采集记录」可检查逐帧数据，「采样与时序体检」可查间隔抖动、重复时间点或序号缺失，「算法逐项自检」可查看内置数值检查。确认记录后送入数据处理。[串口协议与 CSV 格式](docs/protocol.md) · [六轴采集示例](docs/screenshots/imu-capture.png)
-
-### 02 数据处理
-
-从原始波形起步，在同一页比较滤波前后、频谱和被移除的信号成分。可调整低通、陷波、Savitzky–Golay 或 Kalman 等滤波配置，也可用 Welch 功率谱与时频图定位噪声和周期成分。
-
-傅里叶实验提供分量提取、波形叠加和频域重建。核对处理效果后，可把记录和实际输入送到建模辨识，并保留原始输出用于比对。[傅里叶实验](docs/用户指南.md#试试傅里叶实验) · [时频分析示例](docs/screenshots/dsp-time-frequency.png)
-
-### 03 建模辨识
-
-「电机模型」从电气与机械方程出发，对照完整二阶模型和一阶近似。拿到开环记录后，「阶跃与回放」可按 63.2% 交点或首峰计算模型参数，并用相同输入叠图验证。起步滞后可用一阶带时延法，做多次激励时也可比较四类对象模型或运行一阶 ARX。
-
-「实验输入规划」可导出单阶跃、稳态正弦和扫频等输入计划。「实测 Bode」用实际输入与原始输出记录估计幅值比和相位差。「独立记录复验」用新记录回放固定模型，检查误差与残差。在「模型详情」核对模型参数、候选差异与回放误差。通过应用检查后，可直接把模型送到控制调试。[独立复验示例](docs/screenshots/model-validation.png)
-
-### 04 控制调试
-
-在辨识模型或预设对象上运行 PID、串级 PI、LQR、MPC 等控制器。用滑块改参数，用基准曲线比较上升时间、超调、调节时间和控制量。PID 分项诊断可查看 P、I、D 各自的贡献。符合条件的一阶辨识结果可用于「从数据自动推荐参数」，比较 PI／PID 候选。
-
-「频域体检与极点」可查看名义频响、稳定裕度和极点。「经典设计与模型复验」可比较超前、滞后补偿与参数变化工况。兼容 CP1 的设备还可通过专页手动下发单环 PID 参数，并回读确认实际生效的设置。[参数下发协议](docs/parameter_protocol.md)
-
-### 05 实测复盘
-
-载入调试后的实测记录，并登记采集时所用的参数。在同一目标轨迹下对照实测响应、模型预测和控制量，查看偏差出现在起步、振荡还是稳态。「体检与诊断」提供采样与误差线索。
-
-需要继续调整时，可计算微调建议、查看变化依据，再选择是否应用到控制页。之后用下一轮实测检验调整效果。[实测复盘图示](docs/screenshots/review.png)
-
-### 使用说明、实验文件与导出
-
-从侧栏打开「使用说明」或按 **F1**，可查看当前任务的操作入口。用右上角「实验文件」保留参数和记录，方便恢复对照。各工作台可按任务导出 CSV、SVG、HTML 实验报告或 PID 控制器 C 代码。
-
-## 现代控制实验
-
-从侧栏打开 **现代控制实验**。六项实验都可以用滑块改参数，用播放、单步或时间轴检查同一时刻的状态与输出。「实验讲义」给出模型方程、参数单位和适用条件。
-
-| 实验 | 操作与观察 |
-| --- | --- |
-| 状态建模 | 切换对象与初始状态，对照状态轨迹、测量输出和输入，理解状态空间方程。 |
-| 系统判别 | 把第二模态的执行器或传感器耦合调到 0，观察可控、可观矩阵的秩及内部状态变化。 |
-| 反馈设计 | 对比极点配置与离散 LQR，观察反馈增益怎样改变响应和控制量。 |
-| 状态估计 | 在同一组带噪数据上比较龙伯格观测器和 Kalman 估计，读取速度估计与误差。 |
-| 轨迹与前馈 | 对比滑台梯形轨迹和限跃度 S 形轨迹，开关前馈后核对跟踪误差与受限控制量。 |
-| 非线性 | 在单摆实验中改变初始角度，对比非线性模型与其线性化近似。 |
-
-![Kalman 状态估计实验，四张图对照带噪位置测量、速度估计、估计误差和已知输入](docs/screenshots/readme-state-estimation.png)
-
-*同一条模拟记录上比较龙伯格观测器和 Kalman 估计。图中同时显示速度估计和估计误差。*
-
-## 从源码运行
-
-在 Windows 上使用带 Tkinter 的 Python 3.10 或更新版本。
-
-```bat
+```powershell
 python -m pip install -r requirements.txt
 python app.py
 ```
 
-[用户指南](docs/用户指南.md) · [串口采集协议](docs/protocol.md) · [参数下发协议](docs/parameter_protocol.md) · [构建与贡献](docs/CONTRIBUTING.md) · [MIT 许可证](LICENSE)
+使用 Git 时请选择 `feature/control-diagram` 分支。默认分支保留旧版源码。首次试跑无需选择串口，也无需下发参数。
+
+国内访问可从 [Gitee 框图指南](https://gitee.com/apracity/control-theroy/blob/63dc42409afd10aee8eabad1554c05e8810e44a7/docs/diagram/README.md) 查看操作说明和原图，或在已解压的源码中打开 `examples` 文件夹。
+
+## 试跑速度环
+
+1. 在左侧打开 **控制框图**，选择 **案例 → 速度闭环**，按 **F5**。参考信号在 0.2 秒跳变，橙线显示电机转速。
+2. 单击 PID，将 Kp 从 1.8 改为 2.4，点「应用」并再次按 F5。
+3. 勾选「叠加上次结果」，只保留「转速」通道。观察首次峰值和回落过程，再切换到「驱动」检查电压代价。
+
+要从零开始，双击模块或拖入画布，从实心输出端拖到空心输入端。按 **F** 适应窗口，按住 **Shift** 在曲线上点两次可读出时间差和幅值差。
+
+| 想验证的问题 | 直接打开框图工程 |
+| --- | --- |
+| 时间常数与响应速度有什么关系？ | [一阶阶跃](https://github.com/apracity/APRACITY/blob/63dc42409afd10aee8eabad1554c05e8810e44a7/examples/diagrams/01.cldiagram.json) |
+| 如何从转速控制扩展到位置控制？ | [速度闭环](https://github.com/apracity/APRACITY/blob/63dc42409afd10aee8eabad1554c05e8810e44a7/examples/diagrams/02.cldiagram.json) · [串级位置](https://github.com/apracity/APRACITY/blob/63dc42409afd10aee8eabad1554c05e8810e44a7/examples/diagrams/03.cldiagram.json) |
+| 怎样区分测量噪声与外部负载？ | [噪声与低通](https://github.com/apracity/APRACITY/blob/63dc42409afd10aee8eabad1554c05e8810e44a7/examples/diagrams/04.cldiagram.json) · [负载扰动](https://github.com/apracity/APRACITY/blob/63dc42409afd10aee8eabad1554c05e8810e44a7/examples/diagrams/05.cldiagram.json) |
+| 加前馈或限制积分后，曲线如何变化？ | [前馈与反馈](https://github.com/apracity/APRACITY/blob/63dc42409afd10aee8eabad1554c05e8810e44a7/examples/diagrams/06.cldiagram.json) · [抗积分饱和](https://github.com/apracity/APRACITY/blob/63dc42409afd10aee8eabad1554c05e8810e44a7/examples/diagrams/07.cldiagram.json) |
+
+![串级位置控制实拍。位置外环给出目标速度，速度内环输出电机电压](https://raw.githubusercontent.com/apracity/APRACITY/63dc42409afd10aee8eabad1554c05e8810e44a7/docs/diagram/position.png)
+
+[框图操作与快捷键](https://github.com/apracity/APRACITY/blob/63dc42409afd10aee8eabad1554c05e8810e44a7/docs/diagram/README.md) · [58 种模块与参数](https://github.com/apracity/APRACITY/blob/63dc42409afd10aee8eabad1554c05e8810e44a7/docs/diagram/modules.md) · [离散 PID 导出示例](https://github.com/apracity/APRACITY/blob/63dc42409afd10aee8eabad1554c05e8810e44a7/examples/discrete_pid.cldiagram.json) · [数学验证和已知限制](https://github.com/apracity/APRACITY/blob/63dc42409afd10aee8eabad1554c05e8810e44a7/docs/diagram/validation.md)
+
+## 跑一次阶跃实验
+
+**直接看对照**　从主窗口「文件 → 打开实验」加载 [servo_step.clab.json](https://github.com/apracity/APRACITY/blob/63dc42409afd10aee8eabad1554c05e8810e44a7/examples/servo_step.clab.json)，进入「控制设计」。当前方案是 PI，已固定的对照是 PID。工作空间保留了两组方案。
+
+**自己辨识**　将 [servo_step.csv](https://github.com/apracity/APRACITY/blob/63dc42409afd10aee8eabad1554c05e8810e44a7/examples/servo_step.csv) 导入「信号处理」，选择时间 `time_s`、实际输入 `u` 和输出 `y`。选取原始数据并发送至建模。在「阶跃与回放」选择「二阶阶跃：超调与首峰」，勾选「开环 / 外部激励记录」，对 0–8 秒全段运行辨识。
+
+![系统建模实拍。801 个采样点，蓝线是示例输出，虚线是模型回放](https://raw.githubusercontent.com/apracity/APRACITY/63dc42409afd10aee8eabad1554c05e8810e44a7/docs/screenshots/servo-fit.png)
+
+这组模拟数据在 1 秒施加单位阶跃，1.58 秒出现首峰。辨识得到增益 **1.800**、阻尼比 **0.420**、自然频率 **5.969 rad/s**。同一记录回放的 RMSE 为 0.00203，尚未做独立数据验证。
+
+点击「用于控制设计」，完成计算后选择「固定对照」。将 Kd 调为 0，保留其他参数，按 Ctrl+Enter。两次仿真均以输出增量 1 为目标。
+
+| 控制器 | 上升时间 | ±2% 调节时间 | 超调量 | 跟踪 RMSE |
+|---|---:|---:|---:|---:|
+| 推荐 PID | 1.043 s | 1.87 s | 0% | 0.2318 |
+| 关闭微分的 PI | 1.217 s | 2.75 s | 0% | 0.2096 |
+
+这次 PID 提前 0.88 s 进入并保持在调节带内，PI 的全程跟踪 RMSE 更小。两项指标衡量的时间范围不同。数据为无噪声合成记录，不代表设备实测。
+
+![同一辨识对象上 PI 与 PID 的响应和控制量对照](https://raw.githubusercontent.com/apracity/APRACITY/63dc42409afd10aee8eabad1554c05e8810e44a7/docs/screenshots/servo-compare.png)
+
+## 接入自己的实验
+
+| 工作台 | 可完成的操作 |
+| --- | --- |
+| 数据采集、信号处理 | 通过串口或 CSV 导入，检查时间戳和异常点，比较滤波、频谱与时频图 |
+| 系统建模、系统分析 | 做阶跃辨识、模型回放、独立记录验证和频域分析 |
+| 控制设计、控制框图 | 整定 PID、比较方案，或自行连接控制器、执行器和反馈环路 |
+| 实测复盘 | 将新记录与同工况仿真对齐，检查预测误差和参数版本 |
+| 教学实验 | 交互观察状态空间、可控可观性、LQR、状态估计、轨迹和非线性系统 |
+
+主窗口使用 `.clab.json` 保存实验，控制框图使用 `.cldiagram.json` 保存连接、参数和视图。框图支持固定步长 Euler、RK4 和同步离散仿真。C99 导出限支持的单速率离散控制器，需自行完成设备适配和板级验证。
+
+[串口协议](https://github.com/apracity/APRACITY/blob/63dc42409afd10aee8eabad1554c05e8810e44a7/docs/protocol.md) · [参数协议](https://github.com/apracity/APRACITY/blob/63dc42409afd10aee8eabad1554c05e8810e44a7/docs/parameter_protocol.md) · [界面与性能记录](https://github.com/apracity/APRACITY/blob/63dc42409afd10aee8eabad1554c05e8810e44a7/docs/ui-redesign/README.md) · [构建与贡献](https://github.com/apracity/APRACITY/blob/63dc42409afd10aee8eabad1554c05e8810e44a7/docs/CONTRIBUTING.md) · [MIT 许可证](LICENSE)
