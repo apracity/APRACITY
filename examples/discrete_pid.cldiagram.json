@@ -1,0 +1,93 @@
+{
+  "blocks": {
+    "r": {
+      "id": "r",
+      "kind": "Step",
+      "x": 0,
+      "y": 0,
+      "params": {
+        "t0": 0.1,
+        "value": 1.0
+      },
+      "name": "阶跃",
+      "unit": ""
+    },
+    "pid": {
+      "id": "pid",
+      "kind": "DPID",
+      "x": 220,
+      "y": 0,
+      "params": {
+        "kp": 2.0,
+        "limit": 2.2,
+        "ki": 4.0,
+        "anti": true,
+        "i0": 0.0,
+        "kd": 0.01,
+        "tf": 0.02,
+        "measurement": false,
+        "period": 0.01
+      },
+      "name": "离散 PID",
+      "unit": ""
+    },
+    "z": {
+      "id": "z",
+      "kind": "Unit",
+      "x": 440,
+      "y": 0,
+      "params": {
+        "x0": 0.0
+      },
+      "name": "单位延迟",
+      "unit": ""
+    },
+    "scope": {
+      "id": "scope",
+      "kind": "Scope",
+      "x": 660,
+      "y": 0,
+      "params": {
+        "channels": 1
+      },
+      "name": "示波器",
+      "unit": ""
+    }
+  },
+  "wires": [
+    {
+      "src": "r",
+      "dst": "pid",
+      "port": 0,
+      "out": 0,
+      "name": "",
+      "bend": null
+    },
+    {
+      "src": "pid",
+      "dst": "z",
+      "port": 0,
+      "out": 0,
+      "name": "",
+      "bend": null
+    },
+    {
+      "src": "z",
+      "dst": "scope",
+      "port": 0,
+      "out": 0,
+      "name": "",
+      "bend": null
+    }
+  ],
+  "dt": 0.01,
+  "duration": 2.0,
+  "solver": "RK4",
+  "view": [
+    1.0,
+    0.0,
+    0.0
+  ],
+  "probes": [],
+  "version": 1
+}

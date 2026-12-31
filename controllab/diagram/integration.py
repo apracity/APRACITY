@@ -76,11 +76,19 @@ def trace_metrics(e,y):
 
 class Integration:
     def setup_transfer(self):
+        self.file.add_command(label="导出离散控制器 C99…",command=lambda:self.safe(self.generate_c))
         self.transfer=tk.Menu(self.file,tearoff=False)
         self.transfer.configure(postcommand=self.populate_transfer)
         self.file.add_cascade(label="工作空间与数据",menu=self.transfer)
         self.edit.add_command(label="所选信号统计与阶跃指标",command=lambda:self.safe(self.stats))
         self.edit.add_command(label="查看 XY 轨迹",command=lambda:self.safe(self.xy))
+
+    def generate_c(self):
+        from .codegen import export_c
+        folder=filedialog.askdirectory(parent=self,title="选择空目录 · 输入源将变为外部输入")
+        if folder:
+            export_c(self.m,folder)
+            self.note.set("已导出 C99 · 输入输出顺序见 controller_config.h")
 
     def safe(self,fn):
         try: fn()
