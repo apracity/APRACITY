@@ -1,0 +1,373 @@
+{
+  "errors": [],
+  "pages": [
+    {
+      "requested": [
+        1366,
+        768
+      ],
+      "actual": [
+        1366,
+        768
+      ],
+      "page": "debug",
+      "header_fits": true,
+      "capture": "captured 1366x768 with bitblt-client in 1.00s"
+    },
+    {
+      "requested": [
+        1366,
+        768
+      ],
+      "actual": [
+        1366,
+        768
+      ],
+      "page": "signal",
+      "header_fits": true,
+      "capture": "captured 1366x768 with bitblt-client in 0.98s"
+    },
+    {
+      "requested": [
+        1366,
+        768
+      ],
+      "actual": [
+        1366,
+        768
+      ],
+      "page": "data",
+      "header_fits": true,
+      "capture": "captured 1366x768 with bitblt-client in 0.95s"
+    },
+    {
+      "requested": [
+        1366,
+        768
+      ],
+      "actual": [
+        1366,
+        768
+      ],
+      "page": "sim",
+      "kd_visible": true,
+      "plots": [
+        [
+          822,
+          246
+        ],
+        [
+          822,
+          133
+        ]
+      ],
+      "header_fits": true,
+      "controls": {
+        "kp": true,
+        "ki": true,
+        "kd": true
+      },
+      "capture": "captured 1366x768 with bitblt-client in 0.95s"
+    },
+    {
+      "requested": [
+        1366,
+        768
+      ],
+      "actual": [
+        1366,
+        768
+      ],
+      "page": "review",
+      "header_fits": true,
+      "capture": "captured 1366x768 with bitblt-client in 0.84s"
+    },
+    {
+      "requested": [
+        1366,
+        768
+      ],
+      "actual": [
+        1366,
+        768
+      ],
+      "page": "help",
+      "header_fits": true,
+      "capture": "captured 1366x768 with bitblt-client in 0.91s"
+    },
+    {
+      "requested": [
+        1536,
+        864
+      ],
+      "actual": [
+        1536,
+        864
+      ],
+      "page": "debug",
+      "header_fits": true
+    },
+    {
+      "requested": [
+        1536,
+        864
+      ],
+      "actual": [
+        1536,
+        864
+      ],
+      "page": "signal",
+      "header_fits": true
+    },
+    {
+      "requested": [
+        1536,
+        864
+      ],
+      "actual": [
+        1536,
+        864
+      ],
+      "page": "data",
+      "header_fits": true
+    },
+    {
+      "requested": [
+        1536,
+        864
+      ],
+      "actual": [
+        1536,
+        864
+      ],
+      "page": "sim",
+      "kd_visible": true,
+      "plots": [
+        [
+          992,
+          300
+        ],
+        [
+          992,
+          175
+        ]
+      ],
+      "header_fits": true,
+      "controls": {
+        "kp": true,
+        "ki": true,
+        "kd": true
+      }
+    },
+    {
+      "requested": [
+        1536,
+        864
+      ],
+      "actual": [
+        1536,
+        864
+      ],
+      "page": "review",
+      "header_fits": true
+    },
+    {
+      "requested": [
+        1536,
+        864
+      ],
+      "actual": [
+        1536,
+        864
+      ],
+      "page": "help",
+      "header_fits": true
+    },
+    {
+      "requested": [
+        1920,
+        1080
+      ],
+      "actual": [
+        1920,
+        1080
+      ],
+      "page": "debug",
+      "header_fits": true
+    },
+    {
+      "requested": [
+        1920,
+        1080
+      ],
+      "actual": [
+        1920,
+        1080
+      ],
+      "page": "signal",
+      "header_fits": true
+    },
+    {
+      "requested": [
+        1920,
+        1080
+      ],
+      "actual": [
+        1920,
+        1080
+      ],
+      "page": "data",
+      "header_fits": true
+    },
+    {
+      "requested": [
+        1920,
+        1080
+      ],
+      "actual": [
+        1920,
+        1080
+      ],
+      "page": "sim",
+      "kd_visible": true,
+      "plots": [
+        [
+          1376,
+          419
+        ],
+        [
+          1376,
+          272
+        ]
+      ],
+      "header_fits": true,
+      "controls": {
+        "kp": true,
+        "ki": true,
+        "kd": true
+      }
+    },
+    {
+      "requested": [
+        1920,
+        1080
+      ],
+      "actual": [
+        1920,
+        1080
+      ],
+      "page": "review",
+      "header_fits": true
+    },
+    {
+      "requested": [
+        1920,
+        1080
+      ],
+      "actual": [
+        1920,
+        1080
+      ],
+      "page": "help",
+      "header_fits": true
+    },
+    {
+      "requested": [
+        2560,
+        1440
+      ],
+      "actual": [
+        2560,
+        1440
+      ],
+      "page": "debug",
+      "header_fits": true
+    },
+    {
+      "requested": [
+        2560,
+        1440
+      ],
+      "actual": [
+        2560,
+        1440
+      ],
+      "page": "signal",
+      "header_fits": true
+    },
+    {
+      "requested": [
+        2560,
+        1440
+      ],
+      "actual": [
+        2560,
+        1440
+      ],
+      "page": "data",
+      "header_fits": true
+    },
+    {
+      "requested": [
+        2560,
+        1440
+      ],
+      "actual": [
+        2560,
+        1440
+      ],
+      "page": "sim",
+      "kd_visible": true,
+      "plots": [
+        [
+          2016,
+          619
+        ],
+        [
+          2016,
+          432
+        ]
+      ],
+      "header_fits": true,
+      "controls": {
+        "kp": true,
+        "ki": true,
+        "kd": true
+      }
+    },
+    {
+      "requested": [
+        2560,
+        1440
+      ],
+      "actual": [
+        2560,
+        1440
+      ],
+      "page": "review",
+      "header_fits": true
+    },
+    {
+      "requested": [
+        2560,
+        1440
+      ],
+      "actual": [
+        2560,
+        1440
+      ],
+      "page": "help",
+      "header_fits": true
+    }
+  ],
+  "navigation_ms": [],
+  "redraws": [],
+  "startup_ms": 8278.08,
+  "screen": [
+    2560,
+    1600
+  ],
+  "dpi": 119.97047970479704,
+  "zoomed": "zoomed",
+  "normal": "normal"
+}

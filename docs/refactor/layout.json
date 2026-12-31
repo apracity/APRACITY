@@ -1,0 +1,24 @@
+{
+  "native": {
+    "font_scale": "native",
+    "errors": [],
+    "bounds": [],
+    "checked": 24,
+    "jobs_for_100_changes": 1,
+    "comparison": "captured 1366x768 with bitblt-client in 0.70s",
+    "history": "captured 1060x620 with bitblt-client in 0.64s",
+    "expanded": "captured 1280x760 with bitblt-client in 0.67s"
+  },
+  "100": {
+    "font_scale": 100,
+    "errors": [],
+    "bounds": [],
+    "checked": 24
+  },
+  "125": {
+    "font_scale": 125,
+    "errors": [],
+    "bounds": [],
+    "checked": 24
+  }
+}

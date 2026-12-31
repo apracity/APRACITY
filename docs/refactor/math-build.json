@@ -1,0 +1,565 @@
+{
+  "generated_at": "2026-12-31T03:38:01.260602+00:00",
+  "records": [
+    {
+      "key": "raw",
+      "title": "原始数据",
+      "status": "passed",
+      "tests": [
+        "原样保留每个样本",
+        "未提供真值时不产生准确度指标",
+        "独立真值下的 RMSE 与已知偏差一致"
+      ],
+      "measurements": {
+        "identity_max_error": 0.0,
+        "known_bias_rmse": 0.25
+      },
+      "assumptions": [
+        "实数有限样本；只有显式传入的可信参考才用于误差评价。",
+        "通过这些有限测试不代表一般稳定性证明、任意数据上的准确性或硬件验收。"
+      ],
+      "source": "https://numpy.org/doc/stable/reference/generated/numpy.mean.html"
+    },
+    {
+      "key": "moving_average",
+      "title": "滑动平均",
+      "status": "passed",
+      "tests": [
+        "三点均值的因果脉冲响应与手算一致",
+        "记录开头保留常量，不补零"
+      ],
+      "measurements": {
+        "impulse_max_error": 0.0
+      },
+      "assumptions": [
+        "按样本数计算因果窗口；不等间隔数据的实际窗口时长会变化。",
+        "通过这些有限测试不代表一般稳定性证明、任意数据上的准确性或硬件验收。"
+      ],
+      "source": "有限长度均匀加权 FIR 的算术定义"
+    },
+    {
+      "key": "median",
+      "title": "中值去尖峰",
+      "status": "passed",
+      "tests": [
+        "五点中值消除单点脉冲",
+        "常量背景与边界保留",
+        "标记为使用后续样本的离线处理"
+      ],
+      "measurements": {
+        "background_max_error": 0.0
+      },
+      "assumptions": [
+        "奇数居中窗口，离线使用后续样本；边界复制，不能保证保留真实窄脉冲。",
+        "通过这些有限测试不代表一般稳定性证明、任意数据上的准确性或硬件验收。"
+      ],
+      "source": "https://docs.scipy.org/doc/scipy/reference/generated/scipy.ndimage.median_filter.html"
+    },
+    {
+      "key": "lowpass",
+      "title": "一阶低通",
+      "status": "passed",
+      "tests": [
+        "稳态正弦幅值符合已知离散传递函数",
+        "非等间隔阶跃符合指数递推解析结果"
+      ],
+      "measurements": {
+        "expected_gain": 0.10635954089150176,
+        "measured_gain": 0.10635954089150196,
+        "irregular_time_max_error": 1.1102230246251565e-16
+      },
+      "assumptions": [
+        "采用指数系数 a=1−exp(−2πfcΔt)，不是笔记示例的后向欧拉系数；因果处理会有滞后。",
+        "通过这些有限测试不代表一般稳定性证明、任意数据上的准确性或硬件验收。"
+      ],
+      "source": "用户参考笔记第 15～16 页；一阶离散传递函数频率响应"
+    },
+    {
+      "key": "butterworth",
+      "title": "二阶 Butterworth",
+      "status": "passed",
+      "tests": [
+        "低频与高频增益符合预畸变双线性变换的理论值",
+        "首样本稳态初始化保留直流"
+      ],
+      "measurements": {
+        "gain_1hz": 0.9992072447613971,
+        "expected_gain_1hz": 0.9992072447613985,
+        "gain_40hz": 0.011733195974402408,
+        "expected_gain_40hz": 0.011733195974402411
+      },
+      "assumptions": [
+        "等间隔采样、二阶因果低通；非等间隔数据会插值后计算，频谱只作近似。",
+        "通过这些有限测试不代表一般稳定性证明、任意数据上的准确性或硬件验收。"
+      ],
+      "source": "https://docs.scipy.org/doc/scipy/reference/generated/scipy.signal.butter.html"
+    },
+    {
+      "key": "notch",
+      "title": "陷波滤波",
+      "status": "passed",
+      "tests": [
+        "中心频率零点压低已知干扰",
+        "远离陷波的低频增益符合理论值"
+      ],
+      "measurements": {
+        "center_amplitude_after_transient": 2.333843307430601e-14,
+        "low_frequency_gain": 0.9999969448098256,
+        "expected_low_frequency_gain": 0.9999969448098489
+      },
+      "assumptions": [
+        "中心频率低于奈奎斯特频率；本检查等待启动瞬态消失，不证明随频干扰也能被消除。",
+        "通过这些有限测试不代表一般稳定性证明、任意数据上的准确性或硬件验收。"
+      ],
+      "source": "用户参考笔记第 18 页；https://docs.scipy.org/doc/scipy/reference/generated/scipy.signal.iirnotch.html"
+    },
+    {
+      "key": "savgol",
+      "title": "局部多项式平滑",
+      "status": "passed",
+      "tests": [
+        "二次多项式在内部及两端保留",
+        "明确居中窗口会使用后续样本"
+      ],
+      "measurements": {
+        "polynomial_max_error": 9.681144774731365e-14
+      },
+      "assumptions": [
+        "奇数居中窗口、阶数小于窗口长度；离线使用未来数据，不能当作等延迟实时滤波。",
+        "通过这些有限测试不代表一般稳定性证明、任意数据上的准确性或硬件验收。"
+      ],
+      "source": "https://docs.scipy.org/doc/scipy/reference/generated/scipy.signal.savgol_filter.html"
+    },
+    {
+      "key": "kalman",
+      "title": "一维卡尔曼估计",
+      "status": "passed",
+      "tests": [
+        "不等时间间隔按过程方差率推进",
+        "Joseph 形式核对协方差",
+        "Q=0 时与等方差累积均值一致"
+      ],
+      "measurements": {
+        "q_variance_per_second": 0.2,
+        "r_measurement_variance": 0.3,
+        "state_max_error": 0.0,
+        "final_covariance": 0.12114211943086306
+      },
+      "assumptions": [
+        "标量随机游走；Q 为过程方差率，按秒累积；R 为测量方差。该模型不等于完整运动估计器。",
+        "通过这些有限测试不代表一般稳定性证明、任意数据上的准确性或硬件验收。"
+      ],
+      "source": "用户参考笔记第 76～77 页；标量 Kalman 与 Joseph 协方差方程"
+    },
+    {
+      "key": "detrend",
+      "title": "多项式去趋势",
+      "status": "passed",
+      "tests": [
+        "正确消除已知三次背景",
+        "一次拟合残差满足最小二乘正交条件"
+      ],
+      "measurements": {
+        "polynomial_residual_max": 5.329070518200751e-15,
+        "normalized_normal_equation_residual": 3.029219989283981e-14
+      },
+      "assumptions": [
+        "对整段记录离线最小二乘拟合；会主动移除慢变化，不把去趋势残差当作原信号准确值。",
+        "通过这些有限测试不代表一般稳定性证明、任意数据上的准确性或硬件验收。"
+      ],
+      "source": "最小二乘正规方程的残差正交条件；用户参考笔记第 46 页"
+    },
+    {
+      "key": "fft",
+      "title": "单边幅度谱",
+      "status": "passed",
+      "tests": [
+        "已知单频信号幅值恢复",
+        "直流与奈奎斯特频格不加倍",
+        "奇数长度频谱最高频格处理正确"
+      ],
+      "measurements": {
+        "amplitude_max_error": 2.220446049250313e-15,
+        "dc_amplitude": 3.0,
+        "sinusoid_amplitude": 2.000000000000002,
+        "nyquist_amplitude": 0.4999999999999998
+      },
+      "assumptions": [
+        "等间隔采样、矩形窗；测试正弦落在 FFT 频格上，非整周期记录会有谱泄漏。",
+        "通过这些有限测试不代表一般稳定性证明、任意数据上的准确性或硬件验收。"
+      ],
+      "source": "用户参考笔记第 13 页；https://numpy.org/doc/stable/reference/generated/numpy.fft.rfft.html"
+    },
+    {
+      "key": "pid",
+      "title": "PID 与抗积分饱和",
+      "status": "passed",
+      "tests": [
+        "PI 积分包含 Ts，符合手算序列",
+        "测量微分没有目标阶跃冲击",
+        "条件积分冻结同向累积、允许反向释放"
+      ],
+      "measurements": {
+        "pi_sequence_max_error": 4.440892098500626e-16,
+        "antiwindup_reverse_output": 0.9
+      },
+      "assumptions": [
+        "固定周期、并联连续增益定义；对测量值微分；抗饱和是条件积分，不是任意执行链的全局保护。",
+        "通过这些有限测试不代表一般稳定性证明、任意数据上的准确性或硬件验收。"
+      ],
+      "source": "用户参考笔记第 37～40 页；https://www.mathworks.com/help/simulink/slref/discretepidcontroller.html"
+    },
+    {
+      "key": "cascade",
+      "title": "位置／速度串级 PID",
+      "status": "passed",
+      "tests": [
+        "两环级联输出与独立手算递推一致",
+        "外环速度限幅与内环执行限幅独立"
+      ],
+      "measurements": {
+        "first_eight_commands_max_error": 0.0,
+        "outer_limited_first_actuator_input": 0.4
+      },
+      "assumptions": [
+        "两环同周期、独立状态；内环使用理想速度反馈；外环速度限幅与执行量限幅不同。",
+        "通过这些有限测试不代表一般稳定性证明、任意数据上的准确性或硬件验收。"
+      ],
+      "source": "用户参考笔记第 49～51 页；两环反馈结构与一阶惯性解析解"
+    },
+    {
+      "key": "lqr",
+      "title": "LQR 状态反馈",
+      "status": "passed",
+      "tests": [
+        "四类模型均满足离散 Riccati 方程残差检查",
+        "无饱和线性设计极点在单位圆内",
+        "标量闭式解独立核对反馈增益"
+      ],
+      "measurements": {
+        "maximum_normalized_riccati_residual": 3.505326606691672e-16,
+        "maximum_unsaturated_design_pole_radius": 0.9534788923614096,
+        "scalar_gain_error": 4.440892098500626e-16
+      },
+      "assumptions": [
+        "线性可稳定模型、正输入代价和可用状态反馈；极点结论只对应无饱和、无额外时延的设计模型。",
+        "通过这些有限测试不代表一般稳定性证明、任意数据上的准确性或硬件验收。"
+      ],
+      "source": "用户参考笔记第 69～70 页；https://docs.scipy.org/doc/scipy/reference/generated/scipy.linalg.solve_discrete_are.html"
+    },
+    {
+      "key": "mpc",
+      "title": "MPC 预测控制",
+      "status": "passed",
+      "tests": [
+        "无约束理想情形下首步与 LQR 一致",
+        "与独立逐步状态预测 SLSQP 优化交叉核对",
+        "控制计划满足输入限幅，仅执行首项"
+      ],
+      "measurements": {
+        "maximum_unconstrained_first_move_difference": 3.552713678800501e-15,
+        "independent_plan_max_difference": 2.1094237467877974e-15,
+        "plan_peak_input": 0.7,
+        "input_limit": 0.7
+      },
+      "assumptions": [
+        "线性模型、常值窗口目标、输入盒约束；非线性、完整状态安全约束、时延补偿不在本示例内。",
+        "通过这些有限测试不代表一般稳定性证明、任意数据上的准确性或硬件验收。"
+      ],
+      "source": "用户参考笔记第 71～72 页；凸二次规划、Riccati 终端代价与滚动时域"
+    },
+    {
+      "key": "fopdt",
+      "title": "开环一阶时延辨识",
+      "status": "passed",
+      "tests": [
+        "已知增益、时间常数和时延恢复",
+        "拒绝多变化输入冒充单开环阶跃"
+      ],
+      "measurements": {
+        "gain": 1.399993865934411,
+        "tau": 0.4499961315139992,
+        "delay": 0.12000051811531265
+      },
+      "assumptions": [
+        "单次开环阶跃、阶跃前样本充分、末段近似稳定；增益和时间常数只解释受检数据。",
+        "通过这些有限测试不代表一般稳定性证明、任意数据上的准确性或硬件验收。"
+      ],
+      "source": "用户参考笔记第 45～47 页；一阶指数响应 28.3%/63.2% 交点法"
+    },
+    {
+      "key": "plant_first",
+      "title": "一阶惯性对象 ZOH",
+      "status": "passed",
+      "tests": [
+        "3 个采样周期／阻尼工况与独立矩阵指数核对",
+        "输入在每一段内保持常量，初始状态非零"
+      ],
+      "measurements": {
+        "checked_cases": 3,
+        "matrix_exponential_max_error": 1.1102230246251565e-16
+      },
+      "assumptions": [
+        "连续线性模型；每个推进区间中输入保持常量。",
+        "通过这些有限测试不代表一般稳定性证明、任意数据上的准确性或硬件验收。"
+      ],
+      "source": "G(s)=K/(τs+1)；增广系统矩阵指数"
+    },
+    {
+      "key": "plant_second",
+      "title": "二阶振荡对象 ZOH",
+      "status": "passed",
+      "tests": [
+        "15 个采样周期／阻尼工况与独立矩阵指数核对",
+        "输入在每一段内保持常量，初始状态非零"
+      ],
+      "measurements": {
+        "checked_cases": 15,
+        "matrix_exponential_max_error": 8.43769498715119e-15
+      },
+      "assumptions": [
+        "连续线性二阶模型；覆盖欠阻尼、临界阻尼与过阻尼样例。",
+        "通过这些有限测试不代表一般稳定性证明、任意数据上的准确性或硬件验收。"
+      ],
+      "source": "G(s)=Kωn²/(s²+2ζωns+ωn²)；增广系统矩阵指数"
+    },
+    {
+      "key": "plant_position",
+      "title": "积分惯性对象 ZOH",
+      "status": "passed",
+      "tests": [
+        "3 个采样周期／阻尼工况与独立矩阵指数核对",
+        "输入在每一段内保持常量，初始状态非零"
+      ],
+      "measurements": {
+        "checked_cases": 3,
+        "matrix_exponential_max_error": 5.551115123125783e-17
+      },
+      "assumptions": [
+        "状态为输出和变化率；连续线性模型、区间内恒定输入。",
+        "通过这些有限测试不代表一般稳定性证明、任意数据上的准确性或硬件验收。"
+      ],
+      "source": "τv̇+v=Ku，ẏ=v；增广系统矩阵指数"
+    },
+    {
+      "key": "plant_double",
+      "title": "双积分对象 ZOH",
+      "status": "passed",
+      "tests": [
+        "3 个采样周期／阻尼工况与独立矩阵指数核对",
+        "输入在每一段内保持常量，初始状态非零"
+      ],
+      "measurements": {
+        "checked_cases": 3,
+        "matrix_exponential_max_error": 2.7755575615628914e-17
+      },
+      "assumptions": [
+        "理想双积分、区间内恒定加速度；未加入摩擦与未建模动态。",
+        "通过这些有限测试不代表一般稳定性证明、任意数据上的准确性或硬件验收。"
+      ],
+      "source": "ÿ=Ku；恒加速度解析公式与增广矩阵指数"
+    },
+    {
+      "key": "metrics",
+      "title": "阶跃响应指标",
+      "status": "passed",
+      "tests": [
+        "正、负一阶阶跃的上升时间与解析式一致",
+        "有限采样调节时间在一个采样周期内",
+        "变化参考不套用单阶跃超调"
+      ],
+      "measurements": {
+        "maximum_rise_time_error": 6.098729521397672e-09
+      },
+      "assumptions": [
+        "单次非零阶跃；调节时间只覆盖当前观测窗口，末段均值不证明无限时间稳态。",
+        "通过这些有限测试不代表一般稳定性证明、任意数据上的准确性或硬件验收。"
+      ],
+      "source": "用户参考笔记第 32 页；单位时间常数一阶指数响应"
+    },
+    {
+      "key": "fractional_delay",
+      "title": "非整数采样执行时延",
+      "status": "passed",
+      "tests": [
+        "纯时延之前不产生响应",
+        "非整数采样时延按切换时刻分段，不直接取整"
+      ],
+      "measurements": {
+        "delay_seconds": 0.015,
+        "sample_period_seconds": 0.01,
+        "first_effect_max_error": 0.0
+      },
+      "assumptions": [
+        "时延只作用于已生成控制量；按已知切换时刻分段，不含通信抖动。",
+        "通过这些有限测试不代表一般稳定性证明、任意数据上的准确性或硬件验收。"
+      ],
+      "source": "零阶保持延迟输入的一阶指数响应"
+    },
+    {
+      "key": "arx",
+      "title": "ARX 动态最小二乘辨识",
+      "status": "passed",
+      "tests": [
+        "独立连续一阶 ZOH 数据恢复 K、τ、L 和偏置",
+        "分别检查零时延与三个额外采样时延",
+        "明确初始状态的自由运行回放吻合"
+      ],
+      "measurements": {
+        "parameter_max_error": 9.769962616701378e-15,
+        "nonzero_transport_delay_seconds": 0.06000000000000005
+      },
+      "assumptions": [
+        "等间隔、线性时不变一阶对象、输入输出同步且激励充分；噪声可能造成普通 ARX 最小二乘偏差。",
+        "通过这些有限测试不代表一般稳定性证明、任意数据上的准确性或硬件验收。"
+      ],
+      "source": "用户参考笔记第 46～47 页；精确 ZOH 一阶模型与带常数项线性回归"
+    },
+    {
+      "key": "arx_validation",
+      "title": "ARX 验证与时延选择",
+      "status": "passed",
+      "tests": [
+        "前 70% 系数拟合与后 30% 评分分离",
+        "固定时延后污染验证输出不改变参数或自由运行曲线",
+        "明确验证段仍参与时延选择"
+      ],
+      "measurements": {
+        "train_samples": 336,
+        "validation_samples": 144,
+        "unmodelled_offset_validation_rmse": 2.4999999999999996
+      },
+      "assumptions": [
+        "前 70% 拟合系数，后 30% 选择时延及评分；该段参与模型选择，不能当作另一组独立新实验。",
+        "通过这些有限测试不代表一般稳定性证明、任意数据上的准确性或硬件验收。"
+      ],
+      "source": "留出系数拟合、自由运行验证和模型选择的数据边界"
+    },
+    {
+      "key": "auto_tuning",
+      "title": "一阶模型 PI／PID 自动推荐",
+      "status": "passed",
+      "tests": [
+        "已知一阶输入输出先重新辨识，再在两种目标下搜索",
+        "返回方案不劣于同一目标下原参数并保持 Ts／限幅／时长",
+        "实际响应及独立 RMSE／IAE 与报告一致",
+        "验证段激励不足时拒绝自动推荐"
+      ],
+      "measurements": {
+        "balanced_before_score": 2.591283648977325,
+        "balanced_after_score": 0.191081828600758,
+        "balanced_tested_candidates": 82,
+        "balanced_rmse": 0.275197204251373,
+        "low_overshoot_before_score": 2.4143284190447702,
+        "low_overshoot_after_score": 0.1494141900755018,
+        "low_overshoot_tested_candidates": 82,
+        "low_overshoot_rmse": 0.275197204251373
+      },
+      "assumptions": [
+        "仅在通过质量门槛的正增益稳定一阶 ARX 或自动选择得到的一阶模型上搜索有限 PI／PID 候选；验证段参与模型或时延选择。",
+        "评分对应当前阶跃、Ts、限幅和观测窗口，不宣称全局最优或真实硬件最优；不能替代另一组独立数据与硬件验证。",
+        "通过这些有限测试不代表一般稳定性证明、任意数据上的准确性或硬件验收。"
+      ],
+      "source": "Skogestad (2003), PI 种子公式 (23)–(24)：https://www.nt.ntnu.no/users/skoge/publications/2003/tuningPID/finalpaper.pdf"
+    },
+    {
+      "key": "frequency_analysis",
+      "title": "采样实现的频域与名义极点体检",
+      "status": "passed",
+      "tests": [
+        "离散一阶纯比例极点 a−bKp 与 Nyquist 增益裕度符合解析式",
+        "临界单位圆边界与不稳定增益不能显示严格稳定",
+        "经典三阶交越、相位／增益裕度和时延相位损失与独立标量公式一致",
+        "MPC 终端 LQR 参考不替代实际受约束闭环结论"
+      ],
+      "measurements": {
+        "zoh_a": 0.9473808953395988,
+        "zoh_b": 0.07366674652456168,
+        "expected_sampled_pole": 0.777947378333107,
+        "measured_sampled_pole": [
+          0.777947378333107,
+          0.0
+        ],
+        "expected_gain_margin_db": 21.209031585897307,
+        "measured_gain_margin_db": 21.209031585897314,
+        "critical_kp": 26.43500612166048,
+        "reference_crossover_rad_s": 2.7991682959048063,
+        "reference_phase_margin_deg": 19.907901403375064,
+        "reference_gain_margin_db": 7.604224834232117,
+        "delay_0_05s_phase_loss_deg": 8.019026475108575,
+        "mpc_actual_stability": null,
+        "mpc_terminal_lqr_stable": true
+      },
+      "assumptions": [
+        "只分析当前线性模型的实际离散实现；限幅、条件积分、噪声和未建模动态不包含在局部频响中。",
+        "闭环极点独立判定名义稳定；所有检测交越都应检查，裕度筛查阈值不构成稳定保证。",
+        "MPC 只显示理想终端 LQR 参考，不把它当作实际受约束闭环稳定性或经典回路裕度。",
+        "通过这些有限测试不代表一般稳定性证明、任意数据上的准确性或硬件验收。"
+      ],
+      "source": "精确 ZOH 标量递推 y[k+1]=ay[k]+bu[k]；https://www.mathworks.com/help/control/ref/dynamicsystem.allmargin.html"
+    },
+    {
+      "key": "acquisition_health",
+      "title": "原始采样时序与序号体检",
+      "status": "passed",
+      "tests": [
+        "设备时间间隔及当前 Ts 比值与已知时钟一致",
+        "缺少真实序号显示未知；uint32 回绕与独立丢帧分开计数",
+        "当前窗口缺失与来源会话统计分开，不相加",
+        "五倍采样筛查边界考虑浮点误差；非均匀或重复时间戳不伪造频谱"
+      ],
+      "measurements": {
+        "effective_fs_hz": 100.0,
+        "median_dt_s": 0.010000000000000009,
+        "window_missing_sequences": 2,
+        "sequence_wrap_count": 1,
+        "source_session_missing_sequences": 7,
+        "unknown_window_missing_sequences": null,
+        "samples_per_bandwidth": 5.0,
+        "irregular_spectrum_available": false,
+        "duplicate_timestamp_count": 1
+      },
+      "assumptions": [
+        "输入时间以秒计，应是设备采样时间；PC 接收时间包含缓冲与调度，不能替代设备时钟。",
+        "窗口序号缺失与来源会话计数分开；无真实序号显示未知。非均匀时间不静默插值计算频谱。",
+        "采样/带宽比仅作工程筛查；高频能量不证明混叠，u/y 相关峰包含对象动态，不是通信时延。",
+        "通过这些有限测试不代表一般稳定性证明、任意数据上的准确性或硬件验收。"
+      ],
+      "source": "时间间隔的均值、总体标准差与百分位定义；uint32 模运算；https://docs.scipy.org/doc/scipy/reference/generated/scipy.signal.correlate.html"
+    },
+    {
+      "key": "diagnosis",
+      "title": "原始记录证据与下一次实验",
+      "status": "passed",
+      "tests": [
+        "长期输入限幅线索具备证据、验证和下一次实验",
+        "限幅比例及持续时间与独立时长计算一致",
+        "规则不修改 Config 或记录，最多三项且没有虚假概率",
+        "正常保持输入不冒充积分累积，未发现异常不等于稳定认证"
+      ],
+      "measurements": {
+        "saturation_fraction": 1.0,
+        "longest_saturation_s": 3.99,
+        "diagnosis_codes": [
+          "sustained_limit_contact"
+        ],
+        "normal_holding_diagnosis_count": 0,
+        "config_unchanged": true,
+        "record_unchanged": true
+      },
+      "assumptions": [
+        "当前软件 Config 仅为对照，不能证明实机已使用这些参数；需核对单位、限幅和部署出处。",
+        "诊断是最多三项可验证假设，按证据优先而非故障概率；不自动改参数，不向设备写入。",
+        "单靠超调、非零保持输入、窄带谱峰或离散阶梯，不直接判断应增加积分、共振、混叠或极限环。",
+        "通过这些有限测试不代表一般稳定性证明、任意数据上的准确性或硬件验收。"
+      ],
+      "source": "原始实测记录的逐间隔限幅时长统计与证据规则；用户优化建议经理论审查后的适用边界"
+    }
+  ],
+  "summary": {
+    "total": 27,
+    "passed": 27,
+    "failed": 0,
+    "limitation": "通过这些有限测试不代表一般稳定性证明、任意数据上的准确性或硬件验收。"
+  }
+}

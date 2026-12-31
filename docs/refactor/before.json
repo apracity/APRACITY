@@ -1,0 +1,136 @@
+{
+  "errors": [],
+  "pages": [
+    {
+      "requested": [
+        1366,
+        768
+      ],
+      "actual": [
+        1366,
+        768
+      ],
+      "page": "debug",
+      "capture": "captured 1366x768 with bitblt-client in 1.05s"
+    },
+    {
+      "requested": [
+        1366,
+        768
+      ],
+      "actual": [
+        1366,
+        768
+      ],
+      "page": "signal",
+      "capture": "captured 1366x768 with bitblt-client in 0.89s"
+    },
+    {
+      "requested": [
+        1366,
+        768
+      ],
+      "actual": [
+        1366,
+        768
+      ],
+      "page": "data",
+      "capture": "captured 1366x768 with bitblt-client in 0.89s"
+    },
+    {
+      "requested": [
+        1366,
+        768
+      ],
+      "actual": [
+        1366,
+        768
+      ],
+      "page": "sim",
+      "kd_visible": false,
+      "plots": [
+        [
+          794,
+          103
+        ],
+        [
+          794,
+          100
+        ]
+      ],
+      "capture": "captured 1366x768 with bitblt-client in 0.89s"
+    },
+    {
+      "requested": [
+        1366,
+        768
+      ],
+      "actual": [
+        1366,
+        768
+      ],
+      "page": "review",
+      "capture": "captured 1366x768 with bitblt-client in 0.88s"
+    },
+    {
+      "requested": [
+        1366,
+        768
+      ],
+      "actual": [
+        1366,
+        768
+      ],
+      "page": "help",
+      "capture": "captured 1366x768 with bitblt-client in 0.89s"
+    }
+  ],
+  "navigation_ms": [
+    3563.89,
+    3949.55,
+    3842.32,
+    2998.16,
+    2588.06,
+    2189.21,
+    1147.18,
+    2243.82,
+    1784.12,
+    1791.31,
+    1610.25,
+    4704.03,
+    1802.23,
+    3813.49,
+    2021.38,
+    1330.85,
+    1030.19,
+    1650.25
+  ],
+  "redraws": [
+    3,
+    7,
+    2,
+    3,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0
+  ],
+  "startup_ms": 10757.9,
+  "screen": [
+    2560,
+    1600
+  ],
+  "dpi": 143.858407079646,
+  "zoomed": "zoomed",
+  "normal": "normal"
+}

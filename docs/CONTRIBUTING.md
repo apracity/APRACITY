@@ -40,7 +40,7 @@ python -m tools.run_full_tests
 ## 项目结构
 
 ```text
-controllab/       程序代码：core 算法、ui 界面、io 数据与报告
+controllab/       程序代码。core 算法、application 工作空间、ui 界面、io 数据与报告
 tests/           回归测试
 tools/           自检、性能测量和验证脚本
 docs/            协议、交付记录、更新记录和截图
@@ -49,6 +49,18 @@ resources/       C 发送端模板
 assets/          图标
 examples/        示例数据
 ```
+
+## 隔离构建预览版
+
+在仓库根目录用独立环境，输出写到新的验证目录。重复构建时换一个目录，保留已有发布包。
+
+~~~powershell
+python -m venv verification\build-env
+.\verification\build-env\Scripts\python.exe -m pip install -r requirements-build.txt
+.\verification\build-env\Scripts\python.exe -B -X utf8 -m PyInstaller --distpath verification\preview\dist --workpath verification\preview\work packaging\ControlLab.spec
+~~~
+
+测试程序为 verification/preview/dist/ControlLab/ControlLab.exe，分发时要包含同级依赖目录。验证启动、实验往返、仿真、SDK 模板和缩放。源码运行读取仓库 data，便携程序使用用户 LocalAppData 下的 ControlLab。下方发布脚本沿用固定版本号和输出目录，预览构建不要直接运行发布脚本。
 
 ## 构建 Windows 安装包
 
